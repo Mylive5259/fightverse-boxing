@@ -180,6 +180,8 @@ export class BodySolver {
         f.subVectors(pWr, pEl).applyQuaternion(this.camRot);
       }
       if (u.lengthSq() < 1e-8 || f.lengthSq() < 1e-8) continue;
+      // ข้อจำกัดทางกายภาพของมวย: กำปั้นไม่ไปอยู่หลังแนวไหล่ (กล้องเดียวมักสับสนหน้า/หลัง)
+      enforceFistInFront(u, f);
       u.normalize();
       f.normalize();
       const axis = new Vector3().crossVectors(u, f);
@@ -352,7 +354,18 @@ export function solveRayDepth(ray: [number, number], D: number, Q: Vector3, L: n
   const sq = Math.sqrt(disc);
   const z1 = D - (-b - sq) / (2 * a);
   const z2 = D - (-b + sq) / (2 * a);
-  const hint = hintZ + 0.03; // เอนไปข้างหน้าเล็กน้อย (หมัดมวยแทบไม่ไปด้านหลังลำตัว)
-  const score = (z: number) => Math.abs(z - hint) + (prevZ === null ? 0 : 0.6 * Math.abs(z - prevZ));
-  return score(z1) <= score(z2) ? z1 : z2;
+  // ในมวย ข้อต่อแทบจะอยู่หน้าข้อต่อแม่เสมอ -> เลือกคำตอบด้านหน้าเป็นหลัก
+  // ใช้คำตอบด้านหลังเฉพาะเมื่อโมเดลบอกชัดว่าอยู่หลังข้อต่อแม่ (เช่น ง้างศอกไปด้านหลัง)
+  const fwd = Math.max(z1, z2);
+  const back = Math.min(z1, z2);
+  const clearlyBehind = hintZ < Q.z - 0.12;
+  const continuingBack = prevZ !== null && Math.abs(prevZ - back) < 0.05 && hintZ < Q.z - 0.06;
+  return clearlyBehind || continuingBack ? back : fwd;
+}
+
+/** ถ้ากำปั้น (ไหล่+u+f) อยู่หลังแนวไหล่ ให้สะท้อนแกนลึกของปลายแขน/ต้นแขนกลับมาด้านหน้า */
+export function enforceFistInFront(u: Vector3, f: Vector3) {
+  if (u.z + f.z >= -0.04) return;
+  if (f.z < 0) f.z = -f.z;
+  if (u.z + f.z < -0.04 && u.z < 0) u.z = -u.z * 0.5;
 }

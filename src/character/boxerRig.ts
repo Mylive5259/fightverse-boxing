@@ -1,5 +1,6 @@
 import {
   CapsuleGeometry,
+  Matrix4,
   Color,
   Euler,
   Group,
@@ -13,7 +14,14 @@ import {
   Vector3,
 } from 'three';
 import { clamp, quatFromBasisPair } from '../core/math';
-import type { PoseTarget, Side } from '../core/types';
+import type { ArmTarget, PoseTarget, Side } from '../core/types';
+import { solveArmIK } from '../retarget/armIK';
+
+/** ทรงกลมที่นวมทะลุผ่านไม่ได้ (ศีรษะ/ลำตัว/นวมของคู่ต่อสู้) */
+export interface Obstacle {
+  c: Vector3;
+  r: number;
+}
 
 /**
  * นักมวยแบบ procedural (สร้างจากโค้ดทั้งหมด ไม่ใช้โมเดล/แอนิเมชันสำเร็จรูป)
@@ -282,6 +290,60 @@ export class BoxerRig {
       this.thigh[s].quaternion.copy(hipsRootQ.clone().invert().multiply(thighQ));
       this.shin[s].quaternion.copy(thighQ.clone().invert().multiply(shinQ));
     }
+  }
+
+  /**
+   * กันนวมทะลุคู่ต่อสู้: ถ้าเส้นทางจากไหล่ไปถึงนวมชนสิ่งกีดขวาง ให้หยุดนวมที่ผิวสัมผัส
+   * แล้วแก้ IK แขนใหม่ (ใช้หลังคำนวณการโดนแล้ว เพื่อการแสดงผลเท่านั้น)
+   */
+  constrainGloves(obstacles: Obstacle[]) {
+    const inv = new Matrix4().copy(this.root.matrixWorld).invert();
+    const rootQinv = this.root.getWorldQuaternion(new Quaternion()).invert();
+    let changed = false;
+    for (const s of ['L', 'R'] as Side[]) {
+      const sh = this.shoulderPos(s);
+      const g = this.glovePos(s);
+      const dir = g.clone().sub(sh);
+      const len = dir.length();
+      if (len < 1e-4) continue;
+      dir.divideScalar(len);
+      let tHit = len;
+      for (const o of obstacles) {
+        const R = o.r + DIM.gloveR;
+        const m = sh.clone().sub(o.c);
+        const c = m.lengthSq() - R * R;
+        if (c < 0) continue; // ไหล่อยู่ในสิ่งกีดขวางเอง: ข้าม
+        const b = m.dot(dir);
+        const disc = b * b - c;
+        if (disc < 0) continue;
+        const t = -b - Math.sqrt(disc);
+        if (t >= 0 && t < tHit) tHit = t;
+      }
+      if (tHit >= len - 1e-3) continue;
+      const target = sh.clone().addScaledVector(dir, Math.max(tHit, 0.12));
+      const elbow = this.fore[s].getWorldPosition(new Vector3());
+      const pole = elbow.sub(sh.clone().lerp(g, 0.5)).applyQuaternion(rootQinv);
+      const arm: ArmTarget = { upper: new Vector3(), fore: new Vector3(), bendAxis: new Vector3(), hand: null };
+      solveArmIK(sh.clone().applyMatrix4(inv), target.applyMatrix4(inv), pole, DIM.upper, DIM.fore + DIM.handToGlove, arm);
+      const chestQ = rootQinv.clone().multiply(this.chest.getWorldQuaternion(new Quaternion()));
+      const upQ = quatFromBasisPair(DOWN, REST_BEND, arm.upper, arm.bendAxis);
+      const foQ = quatFromBasisPair(DOWN, REST_BEND, arm.fore, arm.bendAxis);
+      this.upper[s].quaternion.copy(chestQ.invert().multiply(upQ));
+      this.fore[s].quaternion.copy(upQ.clone().invert().multiply(foQ));
+      changed = true;
+      this.root.updateMatrixWorld(true);
+    }
+    return changed;
+  }
+
+  /** สิ่งกีดขวางของตัวนี้ (ให้คู่ต่อสู้ใช้) */
+  obstacles(): Obstacle[] {
+    return [
+      { c: this.headPos(), r: DIM.headR + 0.01 },
+      { c: this.bodyPos(), r: 0.17 },
+      { c: this.glovePos('L'), r: DIM.gloveR },
+      { c: this.glovePos('R'), r: DIM.gloveR },
+    ];
   }
 
   // ---------- ตำแหน่งสำหรับระบบต่อสู้ (world space) ----------

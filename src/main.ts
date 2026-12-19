@@ -334,6 +334,10 @@ function frame(now: number) {
     }
   }
 
+  // กันนวมทะลุ (หลังคำนวณการโดนแล้ว)
+  playerRig.constrainGloves(cpuRig.obstacles());
+  cpuRig.constrainGloves(playerRig.obstacles());
+
   arena.updateCamera(dt, playerRig.headPos());
   arena.render();
 

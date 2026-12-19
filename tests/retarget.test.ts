@@ -117,3 +117,44 @@ describe('ตั้งกล้องเฉียง (camera azimuth)', () => {
     expect(Math.abs(solver.features.yaw)).toBeLessThan(0.05); // ลำตัวหันตรงไปหาคู่ต่อสู้
   });
 });
+
+import { enforceFistInFront, solveRayDepth } from '../src/tracking/bodySolver';
+import { makeRestPose } from '../src/core/types';
+import { FIGHT_DISTANCE } from '../src/game/scene';
+
+describe('กันหมัดไปด้านหลัง / ทะลุคู่ต่อสู้ (จากการทดสอบบน iPhone จริง)', () => {
+  it('solveRayDepth: ถ้าโมเดลไม่แน่ใจ เลือกคำตอบที่อยู่ด้านหน้า', () => {
+    // ข้อต่อแม่อยู่ที่ z=0 ห่างกล้อง 2 ม., ข้อต่อลูกเห็นในภาพใกล้ๆ กัน -> มี 2 คำตอบ หน้า/หลัง
+    const z = solveRayDepth([0.01, 0], 2, new Vector3(0, 0, 0), 0.27, -0.02, -0.2);
+    expect(z).toBeGreaterThan(0.15);
+  });
+  it('solveRayDepth: ใช้คำตอบด้านหลังเมื่อโมเดลบอกชัดว่าอยู่ด้านหลัง', () => {
+    const z = solveRayDepth([0.01, 0], 2, new Vector3(0, 0, 0), 0.27, -0.25, null);
+    expect(z).toBeLessThan(-0.15);
+  });
+  it('enforceFistInFront: กำปั้นหลังแนวไหล่ถูกสะท้อนกลับมาด้านหน้า', () => {
+    const u = new Vector3(0, -0.05, -0.1);
+    const f = new Vector3(0, 0.02, -0.25);
+    enforceFistInFront(u, f);
+    expect(u.z + f.z).toBeGreaterThan(0);
+  });
+  it('นวมที่ต่อยเลยเข้าไปในศีรษะคู่ต่อสู้ ถูกหยุดที่ผิว ไม่ทะลุออกด้านหลัง', () => {
+    const p = new BoxerRig(look);
+    const c = new BoxerRig(look);
+    c.root.position.set(0, 0, FIGHT_DISTANCE - 0.1); // ใกล้ขึ้นเพื่อให้แขนยาวพอทะลุ
+    c.root.rotation.y = Math.PI;
+    c.root.updateMatrixWorld(true);
+    c.apply(makeRestPose(), 0);
+    const pose = makeRestPose();
+    const head = c.headPos();
+    const sh = p.shoulderPos('L');
+    pose.arms.L.upper.copy(head.clone().sub(sh).normalize());
+    pose.arms.L.fore.copy(pose.arms.L.upper);
+    p.apply(pose, 0);
+    expect(p.glovePos('L').distanceTo(head)).toBeLessThan(DIM.headR); // ทะลุจริงก่อนแก้
+    expect(p.constrainGloves(c.obstacles())).toBe(true);
+    const g = p.glovePos('L');
+    expect(g.distanceTo(head)).toBeGreaterThan(DIM.headR + DIM.gloveR - 0.02);
+    expect(g.z).toBeLessThan(head.z); // อยู่ฝั่งผู้เล่น ไม่ใช่หลังศีรษะคู่ต่อสู้
+  });
+});
