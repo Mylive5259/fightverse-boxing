@@ -1,0 +1,7 @@
+node_modules
+dist
+public/models/*.task
+public/mediapipe-wasm/
+test-artifacts/
+*.log
+dist-static

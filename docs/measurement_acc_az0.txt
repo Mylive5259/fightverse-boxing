@@ -1,0 +1,99 @@
+calib neutral: ท่าการ์ดปกติ OK (51 เฟรม, ข้อมือสั่น 8.5 มม. RMS)
+calib limbs: ความยาวแขน ซ้าย 27+26 ซม. / ขวา 26+26 ซม.
+{
+  "frames": 1341,
+  "poseFoundPct": 100,
+  "poseInferenceMsMean_thisMachine": 36.9,
+  "upperArmAngleErrDeg": {
+    "mean": 18.5,
+    "median": 15.8,
+    "p90": 31.4
+  },
+  "forearmAngleErrDeg": {
+    "mean": 36.7,
+    "median": 37,
+    "p90": 50.8
+  },
+  "gloveRelShoulderErrCm": {
+    "mean": 18.6,
+    "median": 17.7,
+    "p90": 27.1
+  },
+  "gloveErrDuringActionsCm": {
+    "mean": 19.5,
+    "median": 17.8,
+    "p90": 30.6
+  },
+  "gloveErrByActionCm": {
+    "rest": 17.6,
+    "jab": 14.5,
+    "cross": 15.1,
+    "hookL": 27.9,
+    "hookR": 24.3,
+    "upperL": 15.6,
+    "upperR": 16.1,
+    "slipL": 22.4,
+    "slipR": 20.3,
+    "duck": 18.1
+  },
+  "headPosErrCm": {
+    "mean": 2.3,
+    "median": 1.7,
+    "p90": 5
+  },
+  "actionRecognition": {
+    "correct": 9,
+    "total": 27,
+    "pct": 33.3,
+    "falsePunches": 2,
+    "confusion": {
+      "jab": {
+        "none": 3
+      },
+      "cross": {
+        "none": 3
+      },
+      "hookL": {
+        "jab": 3
+      },
+      "hookR": {
+        "cross": 3
+      },
+      "upperL": {
+        "none": 3
+      },
+      "upperR": {
+        "none": 3
+      },
+      "slipL": {
+        "slipL": 3
+      },
+      "slipR": {
+        "slipR": 3
+      },
+      "duck": {
+        "duck": 3
+      }
+    }
+  },
+  "calibration": {
+    "neutralHeadX": 316.96727512677666,
+    "neutralHeadY": 157.77928598492852,
+    "neutralShoulderW": 76.03262542626807,
+    "upperLen": {
+      "L": 0.2680323645201809,
+      "R": 0.2559116362339622
+    },
+    "foreLen": {
+      "L": 0.2561288192271461,
+      "R": 0.2559970061805458
+    },
+    "hasNeutral": true,
+    "hasLimbs": true,
+    "wristJitterMm": 8.527957718351676,
+    "worldShoulderW": 0.30716272364953695,
+    "hfovDeg": 75.2,
+    "cameraAzimuthDeg": 0
+  }
+}
+
