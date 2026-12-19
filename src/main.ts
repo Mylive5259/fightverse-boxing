@@ -394,7 +394,7 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.1.4',
+    app: 'FIGHTVERSE BOXING 0.1.5',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist },
     time: new Date().toString(),
     userAgent: navigator.userAgent,

@@ -88,6 +88,7 @@ export class BodySolver {
   /** พิกัดในกรอบกล้อง (ก่อนหมุนชดเชยมุมกล้อง) */
   private Wc: Vector3[] = Array.from({ length: 33 }, () => new Vector3());
   private camRot = new Quaternion();
+  private lastT = 0;
   private calibSamples: { head: [number, number][]; sw: number[]; wsw: number[]; wrists: Vector3[][]; limbs: Record<Side, [number, number][]> } | null = null;
   private calibMode: 'neutral' | 'limbs' | null = null;
   private prevDepth: Record<Side, { el: number | null; wr: number | null }> = { L: { el: null, wr: null }, R: { el: null, wr: null } };
@@ -147,8 +148,20 @@ export class BodySolver {
     }
     const sw0 = Math.max(this.calib.neutralShoulderW, 1);
     // ภาพเห็นเฉพาะการเลื่อนที่ตั้งฉากกับแกนกล้อง -> หารด้วย cos(มุมกล้อง)
-    const slipX = clamp((hx - this.calib.neutralHeadX) / sw0 / Math.max(Math.cos(az), 0.5), -1.5, 1.5);
-    const duck = clamp((hy - this.calib.neutralHeadY) / sw0, -0.5, 1.5);
+    const rawSlip = (hx - this.calib.neutralHeadX) / sw0 / Math.max(Math.cos(az), 0.5);
+    const rawDuck = (hy - this.calib.neutralHeadY) / sw0;
+    // ค่ากลางเลื่อนตามผู้เล่นช้าๆ (~6 วินาที) แก้ปัญหาตัวละครย่อ/เอียงค้างเมื่อผู้เล่นขยับตำแหน่งหลังคาลิเบรต
+    // slip/duck จริงเกิดสั้นกว่า 1 วินาที จึงแทบไม่ถูกกลืน
+    if (this.calib.hasNeutral && this.lastT > 0) {
+      const dt = clamp(t - this.lastT, 0, 0.2);
+      const k = 1 - Math.exp(-dt / 6);
+      this.calib.neutralHeadX = lerp(this.calib.neutralHeadX, hx, k);
+      this.calib.neutralHeadY = lerp(this.calib.neutralHeadY, hy, k);
+    }
+    this.lastT = t;
+    const dead = (v: number, d: number) => (Math.abs(v) < d ? 0 : v);
+    const slipX = clamp(dead(rawSlip, 0.08), -1.5, 1.5);
+    const duck = clamp(dead(rawDuck, 0.1), -0.5, 1.5);
 
     const pitch = clamp(duck, 0, 1.2) * 0.45;
     this.pose.chest.setFromEuler(new Euler(pitch, yaw, roll, 'YXZ'));
@@ -178,9 +191,10 @@ export class BodySolver {
         const midZ = (Wc[POSE.L_SHOULDER].z + Wc[POSE.R_SHOULDER].z) / 2;
         const pSh = cam.backProject(image[ix.sh], Wc[ix.sh].z - midZ);
         const prev = this.prevDepth[side];
-        const zEl = solveRayDepth(cam.ray(image[ix.el]), cam.D, pSh, this.calib.upperLen[side], Wc[ix.el].z - midZ, prev.el);
+        const zEl = solveRayDepth(cam.ray(image[ix.el]), cam.D, pSh, this.calib.upperLen[side], Wc[ix.el].z - midZ, prev.el, false);
         const pEl = cam.backProject(image[ix.el], zEl);
-        const zWr = solveRayDepth(cam.ray(image[ix.wr]), cam.D, pEl, this.calib.foreLen[side], Wc[ix.wr].z - midZ, prev.wr);
+        // ข้อมือ: ในมวยกำปั้นแทบไม่เคยอยู่หลังศอก -> เลือกคำตอบด้านหน้าเสมอ (แก้อาการ "หมัดตรงกลายเป็นชูมือ")
+        const zWr = solveRayDepth(cam.ray(image[ix.wr]), cam.D, pEl, this.calib.foreLen[side], Wc[ix.wr].z - midZ, prev.wr, true);
         const pWr = cam.backProject(image[ix.wr], zWr);
         prev.el = zEl;
         prev.wr = zWr;
@@ -320,8 +334,10 @@ export class BodySolver {
       this.prevDepth[side] = { el: null, wr: null };
     }
     // แขนสองข้างยาวเท่ากัน: ข้างที่อยู่ไกลกล้อง (โดยเฉพาะตอนตั้งกล้องเฉียง) จะดูสั้นกว่าจริง -> ใช้ค่าที่ยาวกว่า
-    const up = Math.max(this.calib.upperLen.L, this.calib.upperLen.R);
-    const fo = Math.max(this.calib.foreLen.L, this.calib.foreLen.R);
+    // แล้วจำกัดให้อยู่ในสัดส่วนร่างกายปกติเทียบกับความกว้างไหล่ (กันกรณีมือหลุดขอบภาพตอนท่า T)
+    const sw = this.calib.worldShoulderW;
+    const up = clamp(Math.max(this.calib.upperLen.L, this.calib.upperLen.R), 0.75 * sw, 1.05 * sw);
+    const fo = clamp(Math.max(this.calib.foreLen.L, this.calib.foreLen.R), 0.65 * sw, 0.95 * sw);
     this.calib.upperLen = { L: up, R: up };
     this.calib.foreLen = { L: fo, R: fo };
     this.calib.hasLimbs = true;
@@ -358,7 +374,15 @@ export function refineDepth(v: Vector3, len: number) {
  * จุดบนรังสี: P(z) = (ax(D−z), ay(D−z), z) — แก้สมการกำลังสองได้ 2 คำตอบ (หน้า/หลัง)
  * เลือกคำตอบที่ใกล้ค่าที่ MediaPipe เดา + ต่อเนื่องกับเฟรมก่อน (กันกระโดดสลับหน้า-หลัง)
  */
-export function solveRayDepth(ray: [number, number], D: number, Q: Vector3, L: number, hintZ: number, prevZ: number | null): number {
+export function solveRayDepth(
+  ray: [number, number],
+  D: number,
+  Q: Vector3,
+  L: number,
+  hintZ: number,
+  prevZ: number | null,
+  preferForward = false,
+): number {
   const [ax, ay] = ray;
   const a = ax * ax + ay * ay + 1;
   const b = -2 * (ax * Q.x + ay * Q.y + (D - Q.z));
@@ -373,6 +397,7 @@ export function solveRayDepth(ray: [number, number], D: number, Q: Vector3, L: n
   const z2 = D - (-b + sq) / (2 * a);
   // เลือกคำตอบที่ใกล้ค่าที่โมเดลเดา (เอนไปข้างหน้าเล็กน้อย) และต่อเนื่องกับเฟรมก่อน
   // ส่วนกรณีกำปั้นไปอยู่หลังลำตัว จัดการด้วย enforceFistInFront
+  if (preferForward) return Math.max(z1, z2);
   const hint = hintZ + 0.03;
   const score = (z: number) => Math.abs(z - hint) + (prevZ === null ? 0 : 0.6 * Math.abs(z - prevZ));
   return score(z1) <= score(z2) ? z1 : z2;
