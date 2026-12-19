@@ -52,6 +52,7 @@ describe('BodySolver + Live Retargeting', () => {
 
   it('ศอกงอ 90° (ฮุก) ถูกส่งต่อเป็นมุมพับศอกจริงของตัวละคร', () => {
     const solver = new BodySolver();
+    solver.forwardGain = 1; // ทดสอบเรขาคณิตล้วน
     const pose = solver.solve(
       synthFrame({ [POSE.L_ELBOW]: new Vector3(0.45, 0.45, 0.05), [POSE.L_WRIST]: new Vector3(0.43, 0.45, 0.31) }, 1000),
     )!;
@@ -125,7 +126,7 @@ import { FIGHT_DISTANCE } from '../src/game/scene';
 describe('กันหมัดไปด้านหลัง / ทะลุคู่ต่อสู้ (จากการทดสอบบน iPhone จริง)', () => {
   it('solveRayDepth: ถ้าโมเดลไม่แน่ใจ เลือกคำตอบที่อยู่ด้านหน้า', () => {
     // ข้อต่อแม่อยู่ที่ z=0 ห่างกล้อง 2 ม., ข้อต่อลูกเห็นในภาพใกล้ๆ กัน -> มี 2 คำตอบ หน้า/หลัง
-    const z = solveRayDepth([0.01, 0], 2, new Vector3(0, 0, 0), 0.27, -0.02, -0.2);
+    const z = solveRayDepth([0.01, 0], 2, new Vector3(0, 0, 0), 0.27, -0.02, null);
     expect(z).toBeGreaterThan(0.15);
   });
   it('solveRayDepth: ใช้คำตอบด้านหลังเมื่อโมเดลบอกชัดว่าอยู่ด้านหลัง', () => {
@@ -156,5 +157,25 @@ describe('กันหมัดไปด้านหลัง / ทะลุค�
     const g = p.glovePos('L');
     expect(g.distanceTo(head)).toBeGreaterThan(DIM.headR + DIM.gloveR - 0.02);
     expect(g.z).toBeLessThan(head.z); // อยู่ฝั่งผู้เล่น ไม่ใช่หลังศีรษะคู่ต่อสู้
+  });
+});
+
+import { mirrorFrame } from '../src/tracking/bodySolver';
+describe('ตัวเลือกจากผลทดสอบ iPhone', () => {
+  it('mirror: ภาพกลับด้าน -> แขนซ้ายจริงยังขับแขนซ้ายของตัวละคร', () => {
+    const f = synthFrame({ [POSE.L_ELBOW]: new Vector3(0.19, 0.45, 0.28), [POSE.L_WRIST]: new Vector3(0.19, 0.45, 0.54) }, 1000);
+    const flipped = mirrorFrame(f); // จำลองกล้องที่ส่งภาพกลับด้านมา
+    const solver = new BodySolver();
+    solver.mirror = true;
+    const pose = solver.solve(flipped)!;
+    expect(pose.arms.L.upper.z).toBeGreaterThan(0.95);
+  });
+  it('forwardGain ขยายการพุ่งไปข้างหน้า', () => {
+    const mk = (gain: number) => {
+      const s = new BodySolver();
+      s.forwardGain = gain;
+      return s.solve(synthFrame({ [POSE.L_ELBOW]: new Vector3(0.22, 0.3, 0.15), [POSE.L_WRIST]: new Vector3(0.2, 0.4, 0.35) }, 1000))!.arms.L.fore.z;
+    };
+    expect(mk(2)).toBeGreaterThan(mk(1));
   });
 });

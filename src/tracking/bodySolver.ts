@@ -76,6 +76,10 @@ export class BodySolver {
   };
   /** เปิด/ปิดการเติมความลึกจากความยาวแขนที่คาลิเบรต */
   depthAssist = true;
+  /** กลับซ้าย-ขวา: บางเบราว์เซอร์/อุปกรณ์ส่งภาพกล้องหน้าแบบกลับด้านมา */
+  mirror = false;
+  /** ขยายการเคลื่อนที่ไปด้านหน้า (กล้องเดียวมักประเมินความลึกของหมัดต่ำกว่าจริง) */
+  forwardGain = 1.5;
   private worldF = new LandmarkFilter(1.0, 4.0);
   private imageF = new LandmarkFilter(1.0, 4.0);
   private handF: Record<Side, LandmarkFilter> = { L: new LandmarkFilter(1.0, 4.0), R: new LandmarkFilter(1.0, 4.0) };
@@ -92,7 +96,8 @@ export class BodySolver {
   cameraModel(frame: TrackingFrame) {
     const Wpx = frame.videoWidth;
     const Hpx = frame.videoHeight;
-    const fpx = Wpx / 2 / Math.tan(((this.calib.hfovDeg * Math.PI) / 180) / 2);
+    // มุมมองกล้องกำหนดตามด้านยาวของภาพ (ถือมือถือแนวตั้ง/แนวนอนได้ทั้งคู่)
+    const fpx = Math.max(Wpx, Hpx) / 2 / Math.tan(((this.calib.hfovDeg * Math.PI) / 180) / 2);
     const pxPerM = this.calib.neutralShoulderW / Math.max(this.calib.worldShoulderW, 0.1);
     const D = fpx / pxPerM;
     const ray = (p: P3): [number, number] => [(p.x * Wpx - Wpx / 2) / fpx, -(p.y * Hpx - Hpx / 2) / fpx];
@@ -106,9 +111,10 @@ export class BodySolver {
   /** แปลงผลการติดตามหนึ่งเฟรมเป็นท่าทางเป้าหมายของตัวละคร; คืน null ถ้าไม่เห็นผู้เล่น */
   solve(frame: TrackingFrame): PoseTarget | null {
     if (!frame.world || !frame.image) return null;
+    if (this.mirror) frame = mirrorFrame(frame);
     const t = frame.frameTime / 1000;
-    const world = this.worldF.apply(frame.world, t);
-    const image = this.imageF.apply(frame.image, t);
+    const world = this.worldF.apply(frame.world!, t);
+    const image = this.imageF.apply(frame.image!, t);
     // กรอบกล้อง -> กรอบตัวละคร: หมุนรอบแกนตั้งตามมุมที่ตั้งกล้อง
     const az = (this.calib.cameraAzimuthDeg * Math.PI) / 180;
     this.camRot.setFromAxisAngle(UP, az);
@@ -158,10 +164,12 @@ export class BodySolver {
     // ---------- แขน ----------
     for (const side of ['L', 'R'] as Side[]) {
       const ix = ARM_IDX[side];
-      const vis = Math.min(world[ix.el].v ?? 1, world[ix.wr].v ?? 1);
+      // ใช้ค่าความมั่นใจที่สูงกว่าระหว่าง image/world landmark (บางเครื่องรายงาน world visibility ต่ำผิดปกติ)
+      const vOf = (i: number) => Math.max(world[i].v ?? 0, image[i].v ?? 0);
+      const vis = Math.min(vOf(ix.el), vOf(ix.wr));
       this.features.armVis[side] = vis;
       const arm = this.pose.arms[side];
-      if (vis < 0.25) continue; // มองไม่เห็นแขนข้างนี้: คงท่าเดิมไว้
+      if (vis < 0.08) continue; // มองไม่เห็นแขนข้างนี้เลย: คงท่าเดิมไว้
       const u = new Vector3().subVectors(W[ix.el], W[ix.sh]);
       const f = new Vector3().subVectors(W[ix.wr], W[ix.el]);
       if (this.depthAssist && this.calib.hasLimbs && this.calib.hasNeutral) {
@@ -182,6 +190,10 @@ export class BodySolver {
       if (u.lengthSq() < 1e-8 || f.lengthSq() < 1e-8) continue;
       // ข้อจำกัดทางกายภาพของมวย: กำปั้นไม่ไปอยู่หลังแนวไหล่ (กล้องเดียวมักสับสนหน้า/หลัง)
       enforceFistInFront(u, f);
+      if (this.forwardGain !== 1) {
+        if (u.z > 0) u.z *= this.forwardGain;
+        if (f.z > 0) f.z *= this.forwardGain;
+      }
       u.normalize();
       f.normalize();
       const axis = new Vector3().crossVectors(u, f);
@@ -307,6 +319,11 @@ export class BodySolver {
       this.calib.foreLen[side] = clamp(p(fo), 0.16, 0.4);
       this.prevDepth[side] = { el: null, wr: null };
     }
+    // แขนสองข้างยาวเท่ากัน: ข้างที่อยู่ไกลกล้อง (โดยเฉพาะตอนตั้งกล้องเฉียง) จะดูสั้นกว่าจริง -> ใช้ค่าที่ยาวกว่า
+    const up = Math.max(this.calib.upperLen.L, this.calib.upperLen.R);
+    const fo = Math.max(this.calib.foreLen.L, this.calib.foreLen.R);
+    this.calib.upperLen = { L: up, R: up };
+    this.calib.foreLen = { L: fo, R: fo };
     this.calib.hasLimbs = true;
     const c = this.calib;
     return `ความยาวแขน ซ้าย ${(c.upperLen.L * 100).toFixed(0)}+${(c.foreLen.L * 100).toFixed(0)} ซม. / ขวา ${(c.upperLen.R * 100).toFixed(0)}+${(c.foreLen.R * 100).toFixed(0)} ซม.`;
@@ -354,13 +371,11 @@ export function solveRayDepth(ray: [number, number], D: number, Q: Vector3, L: n
   const sq = Math.sqrt(disc);
   const z1 = D - (-b - sq) / (2 * a);
   const z2 = D - (-b + sq) / (2 * a);
-  // ในมวย ข้อต่อแทบจะอยู่หน้าข้อต่อแม่เสมอ -> เลือกคำตอบด้านหน้าเป็นหลัก
-  // ใช้คำตอบด้านหลังเฉพาะเมื่อโมเดลบอกชัดว่าอยู่หลังข้อต่อแม่ (เช่น ง้างศอกไปด้านหลัง)
-  const fwd = Math.max(z1, z2);
-  const back = Math.min(z1, z2);
-  const clearlyBehind = hintZ < Q.z - 0.12;
-  const continuingBack = prevZ !== null && Math.abs(prevZ - back) < 0.05 && hintZ < Q.z - 0.06;
-  return clearlyBehind || continuingBack ? back : fwd;
+  // เลือกคำตอบที่ใกล้ค่าที่โมเดลเดา (เอนไปข้างหน้าเล็กน้อย) และต่อเนื่องกับเฟรมก่อน
+  // ส่วนกรณีกำปั้นไปอยู่หลังลำตัว จัดการด้วย enforceFistInFront
+  const hint = hintZ + 0.03;
+  const score = (z: number) => Math.abs(z - hint) + (prevZ === null ? 0 : 0.6 * Math.abs(z - prevZ));
+  return score(z1) <= score(z2) ? z1 : z2;
 }
 
 /** ถ้ากำปั้น (ไหล่+u+f) อยู่หลังแนวไหล่ ให้สะท้อนแกนลึกของปลายแขน/ต้นแขนกลับมาด้านหน้า */
@@ -368,4 +383,30 @@ export function enforceFistInFront(u: Vector3, f: Vector3) {
   if (u.z + f.z >= -0.04) return;
   if (f.z < 0) f.z = -f.z;
   if (u.z + f.z < -0.04 && u.z < 0) u.z = -u.z * 0.5;
+}
+
+const MIRROR_PAIRS: [number, number][] = [
+  [1, 4], [2, 5], [3, 6], [7, 8], [9, 10], [11, 12], [13, 14], [15, 16], [17, 18], [19, 20],
+  [21, 22], [23, 24], [25, 26], [27, 28], [29, 30], [31, 32],
+];
+const MIRROR_MAP = (() => {
+  const m = Array.from({ length: 33 }, (_, i) => i);
+  for (const [a, b] of MIRROR_PAIRS) {
+    m[a] = b;
+    m[b] = a;
+  }
+  return m;
+})();
+
+/** กลับภาพซ้าย-ขวา: สลับ landmark ซ้าย/ขวา และกลับแกน x */
+export function mirrorFrame(f: TrackingFrame): TrackingFrame {
+  const flipW = (a: P3[]) => a.map((p) => ({ ...p, x: -p.x }));
+  const flipI = (a: P3[]) => a.map((p) => ({ ...p, x: 1 - p.x }));
+  const remap = (a: P3[]) => MIRROR_MAP.map((j) => a[j]);
+  return {
+    ...f,
+    world: f.world ? remap(flipW(f.world)) : null,
+    image: f.image ? remap(flipI(f.image)) : null,
+    hands: f.hands.map((h) => ({ ...h, side: h.side === 'L' ? 'R' : 'L', world: flipW(h.world), image: flipI(h.image) })),
+  };
 }

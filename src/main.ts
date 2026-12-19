@@ -177,6 +177,8 @@ function pickFile(): Promise<File> {
 async function start(m: Mode) {
   mode = m;
   solver.calib.cameraAzimuthDeg = Number(params.get('az') ?? $<HTMLSelectElement>('optAz').value);
+  solver.forwardGain = Number(params.get('gain') ?? $<HTMLSelectElement>('optGain').value);
+  solver.mirror = (params.get('mirror') ?? $<HTMLSelectElement>('optMirror').value) === '1';
   // วิดีโอตัวอย่างถ่ายจากกล้องเฉียงซ้าย 30°
   if ((params.get('source') ?? $<HTMLSelectElement>('optSource').value) === 'demo') solver.calib.cameraAzimuthDeg = 30;
   stance = $<HTMLSelectElement>('optStance').value as typeof stance;
@@ -392,7 +394,8 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.1.0',
+    app: 'FIGHTVERSE BOXING 0.1.4',
+    settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist },
     time: new Date().toString(),
     userAgent: navigator.userAgent,
     screen: { w: screen.width, h: screen.height, dpr: devicePixelRatio },

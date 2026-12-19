@@ -97,6 +97,8 @@
           <label>โมเดล Pose<select id="optPose"><option value="lite" selected>Lite (มือถือ)</option><option value="full">Full (แม่นกว่า)</option></select></label>
           <label>ประมวลผล<select id="optDelegate"><option value="GPU" selected>GPU</option><option value="CPU">CPU</option></select></label>
           <label>แหล่งภาพ<select id="optSource"><option value="camera" selected>กล้องหน้า</option><option value="file">ไฟล์วิดีโอ (คลิปที่ถ่ายตัวเอง)</option><option value="demo">วิดีโอตัวอย่าง (หุ่นสังเคราะห์)</option></select></label>
+          <label>ระยะหมัดไปหน้า<select id="optGain"><option value="1">ตามจริง (1.0×)</option><option value="1.5" selected>ช่วยเล็กน้อย (1.5×)</option><option value="2.2">ช่วยมาก (2.2×)</option></select></label>
+          <label>กลับซ้าย-ขวา<select id="optMirror"><option value="0" selected>ปกติ</option><option value="1">กลับด้าน</option></select></label>
           <label>ตำแหน่งกล้อง<select id="optAz"><option value="0">ตรงหน้า</option><option value="30" selected>เฉียงซ้าย 30° (แนะนำ)</option><option value="-30">เฉียงขวา 30°</option></select></label>
         </div>
         <input type="file" id="fileVideo" accept="video/*" class="hidden" />
