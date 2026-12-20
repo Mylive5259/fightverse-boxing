@@ -16,6 +16,7 @@ import {
   Scene,
   SRGBColorSpace,
   SpotLight,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -29,12 +30,18 @@ export class Arena {
   readonly camera = new PerspectiveCamera(55, 1, 0.05, 60);
   readonly renderer: WebGLRenderer;
   private shake = 0;
+  /** ความละเอียดการเรนเดอร์ปัจจุบัน (ปรับอัตโนมัติเพื่อรักษา FPS) */
+  pixelRatio = 1;
+  private maxRatio = 1;
+  private adaptT = 0;
   private camBase = new Vector3(-0.8, 1.95, -1.75);
   private lookAt = new Vector3(0, 1.38, FIGHT_DISTANCE * 0.55);
 
   constructor(canvas: HTMLCanvasElement, opts: { lowPower: boolean }) {
     this.renderer = new WebGLRenderer({ canvas, antialias: !opts.lowPower, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.lowPower ? 1.25 : 2));
+    this.maxRatio = Math.min(window.devicePixelRatio, opts.lowPower ? 1.5 : 2);
+    this.pixelRatio = this.maxRatio;
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -144,6 +151,22 @@ export class Arena {
     // จอแนวตั้ง: ถอยกล้องให้เห็นนักมวยทั้งสองคน
     this.camera.fov = w / h < 1 ? 70 : 55;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** ปรับความละเอียดอัตโนมัติ: FPS ต่ำกว่า 55 นาน ๆ -> ลดความละเอียด, สูงต่อเนื่อง -> เพิ่มคืน */
+  adapt(fps: number) {
+    const now = performance.now();
+    if (now - this.adaptT < 1500 || fps <= 0) return;
+    this.adaptT = now;
+    let r = this.pixelRatio;
+    if (fps < 52 && r > 0.75) r = Math.max(0.75, r - 0.25);
+    else if (fps > 58 && r < this.maxRatio) r = Math.min(this.maxRatio, r + 0.125);
+    if (r !== this.pixelRatio) {
+      this.pixelRatio = r;
+      this.renderer.setPixelRatio(r);
+      const s = this.renderer.getSize(new Vector2());
+      this.renderer.setSize(s.x, s.y, false);
+    }
   }
 
   cameraShake(amount: number) {

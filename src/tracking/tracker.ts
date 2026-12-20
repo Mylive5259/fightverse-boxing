@@ -1,11 +1,14 @@
 import { FilesetResolver, HandLandmarker, PoseLandmarker, type Landmark, type NormalizedLandmark } from '@mediapipe/tasks-vision';
 import { POSE, type HandObservation, type P3, type Side, type TrackingFrame } from '../core/types';
+import type { WorkerIn, WorkerOut } from './tracker.worker';
 
 export interface TrackerOptions {
   /** ตรวจมือทุก N เฟรม (1 = ทุกเฟรม, 0 = ปิด) — มือช่วยเรื่องทิศกำปั้น แต่กินเวลา */
   handsEvery: number;
   delegate: 'GPU' | 'CPU';
   poseModel: 'lite' | 'full';
+  /** รัน MediaPipe ใน Web Worker (ไม่บล็อกการเรนเดอร์) */
+  worker: boolean;
 }
 
 export interface TrackingSource {
@@ -70,6 +73,15 @@ export class CameraTracker implements TrackingSource {
   private lastVideoTime = -1;
   private errors = 0;
   private lastHands: HandObservation[] = [];
+  /** โหมด worker */
+  private worker: Worker | null = null;
+  private busy = false;
+  private busySince = 0;
+  private nextId = 0;
+  private pendingFrameTime = 0;
+  /** จำนวนเฟรมกล้องที่ข้ามเพราะ AI ยังทำเฟรมก่อนไม่เสร็จ (ทิ้งเฟรมเพื่อลด latency) */
+  droppedFrames = 0;
+  threadMode: 'worker' | 'main' = 'main';
 
   private constructor(
     private video: HTMLVideoElement,
@@ -83,6 +95,16 @@ export class CameraTracker implements TrackingSource {
   }
 
   private async init(log: (s: string) => void) {
+    if (this.opts.worker && typeof Worker !== 'undefined' && typeof createImageBitmap === 'function') {
+      try {
+        await this.initWorker(log);
+        return;
+      } catch (e) {
+        log(`Worker ใช้ไม่ได้ (${(e as Error).message}) — ใช้ main thread`);
+        this.worker?.terminate();
+        this.worker = null;
+      }
+    }
     log('กำลังโหลด MediaPipe WASM…');
     const fileset = await FilesetResolver.forVisionTasks(`${base()}mediapipe-wasm`);
     const poseFile = this.opts.poseModel === 'full' ? 'pose_landmarker_full.task' : 'pose_landmarker_lite.task';
@@ -132,6 +154,101 @@ export class CameraTracker implements TrackingSource {
     this.hands = r.hands;
   }
 
+  private async initWorker(log: (s: string) => void) {
+    log('กำลังเริ่ม AI ตรวจท่าแบบเบื้องหลัง (Web Worker)…');
+    const poseFile = this.opts.poseModel === 'full' ? 'pose_landmarker_full.task' : 'pose_landmarker_lite.task';
+    const poseM = await resolveModel(poseFile, OFFICIAL[this.opts.poseModel]);
+    const handM = this.opts.handsEvery > 0 ? await resolveModel('hand_landmarker.task', OFFICIAL.hand) : null;
+    this.modelSource = poseM.source + ' · worker';
+    const abs = (r: { modelAssetPath: string } | { modelAssetBuffer: Uint8Array }) =>
+      'modelAssetPath' in r ? { modelAssetPath: new URL(r.modelAssetPath, location.href).href } : r;
+    const w = new Worker(new URL('./tracker.worker.ts', import.meta.url));
+    this.worker = w;
+    const ready = await new Promise<{ delegate: 'GPU' | 'CPU'; note: string }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timeout')), 60000);
+      w.onerror = (e) => {
+        clearTimeout(timer);
+        reject(new Error(e.message || 'worker error'));
+      };
+      w.onmessage = (e: MessageEvent<WorkerOut>) => {
+        if (e.data.type === 'ready') {
+          clearTimeout(timer);
+          resolve(e.data);
+        } else if (e.data.type === 'error') {
+          clearTimeout(timer);
+          reject(new Error(e.data.message));
+        }
+      };
+      const msg: WorkerIn = {
+        type: 'init',
+        wasmBase: new URL(`${base()}mediapipe-wasm`, location.href).href,
+        pose: abs(poseM.ref),
+        hand: handM ? abs(handM.ref) : null,
+        delegate: this.opts.delegate,
+      };
+      w.postMessage(msg);
+    });
+    if (ready.note) log(ready.note);
+    this.delegateInUse = ready.delegate;
+    this.threadMode = 'worker';
+    w.onmessage = (e: MessageEvent<WorkerOut>) => this.onWorkerMessage(e.data);
+  }
+
+  private onWorkerMessage(m: WorkerOut) {
+    if (m.type === 'error') {
+      this.busy = false;
+      this.errors++;
+      return;
+    }
+    if (m.type !== 'result') return;
+    this.busy = false;
+    this.errors = 0;
+    const world = m.world?.map(toP3) ?? null;
+    const image = m.image?.map(toP3) ?? null;
+    if (m.hands) this.lastHands = image ? matchHands(image, m.hands.image, m.hands.world, m.hands.scores) : [];
+    else if (!image) this.lastHands = [];
+    const f: TrackingFrame = {
+      frameTime: this.pendingFrameTime,
+      doneTime: performance.now(),
+      poseMs: m.poseMs,
+      handMs: m.handMs,
+      world,
+      image,
+      hands: this.lastHands,
+      videoWidth: this.video.videoWidth,
+      videoHeight: this.video.videoHeight,
+    };
+    this.last = f;
+    this.onFrame?.(f);
+  }
+
+  /** ส่งเฟรมให้ worker — ถ้ายังทำเฟรมก่อนไม่เสร็จ ทิ้งเฟรมนี้ (ได้ภาพล่าสุดเสมอ ไม่เกิดคิวสะสม) */
+  private processWorker(frameTime: number) {
+    if (this.video.readyState < 2 || this.video.videoWidth === 0) return;
+    const now = performance.now();
+    if (this.busy && now - this.busySince < 1000) {
+      this.droppedFrames++;
+      return;
+    }
+    let ts = now;
+    if (ts <= this.lastTs) ts = this.lastTs + 1;
+    this.lastTs = ts;
+    this.frameIdx++;
+    this.busy = true;
+    this.busySince = now;
+    this.pendingFrameTime = frameTime;
+    const id = ++this.nextId;
+    const doHands = this.opts.handsEvery > 0 && this.frameIdx % this.opts.handsEvery === 0;
+    createImageBitmap(this.video)
+      .then((bitmap) => {
+        const msg: WorkerIn = { type: 'frame', id, bitmap, ts, doHands };
+        this.worker!.postMessage(msg, [bitmap]);
+      })
+      .catch(() => {
+        this.busy = false;
+      });
+  }
+
   start() {
     this.running = true;
     const v = this.video as HTMLVideoElement & {
@@ -142,7 +259,8 @@ export class CameraTracker implements TrackingSource {
         if (!this.running) return;
         // captureTime (Chrome) = ตอนเซ็นเซอร์จับภาพ; presentationTime = ตอนเฟรมพร้อมแสดง
         const ft = meta.captureTime && meta.captureTime > 0 ? meta.captureTime : meta.presentationTime ?? now;
-        this.process(ft);
+        if (this.worker) this.processWorker(ft);
+        else this.process(ft);
         v.requestVideoFrameCallback!(step);
       };
       v.requestVideoFrameCallback(step);
@@ -151,7 +269,8 @@ export class CameraTracker implements TrackingSource {
         if (!this.running) return;
         if (this.video.currentTime !== this.lastVideoTime) {
           this.lastVideoTime = this.video.currentTime;
-          this.process(performance.now());
+          if (this.worker) this.processWorker(performance.now());
+          else this.process(performance.now());
         }
         requestAnimationFrame(loop);
       };
@@ -211,6 +330,7 @@ export class CameraTracker implements TrackingSource {
 
   stop() {
     this.running = false;
+    this.worker?.terminate();
     this.pose?.close();
     this.hands?.close();
   }

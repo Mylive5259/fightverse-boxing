@@ -53,6 +53,7 @@ const solver = new BodySolver();
 if (params.get('hfov')) solver.calib.hfovDeg = Number(params.get('hfov'));
 const recorder = new TrackingRecorder();
 let source: TrackingSource | null = null;
+let trackerRef: CameraTracker | null = null;
 let mode: Mode = 'lab';
 let stance: 'orthodox' | 'southpaw' = 'orthodox';
 let difficulty: AIDifficulty = 'normal';
@@ -164,10 +165,13 @@ async function startTracking(): Promise<TrackingSource> {
       handsEvery: Number(params.get('hands') ?? $<HTMLSelectElement>('optHands').value),
       delegate: (params.get('delegate') ?? $<HTMLSelectElement>('optDelegate').value) as 'GPU' | 'CPU',
       poseModel: (params.get('pose') ?? $<HTMLSelectElement>('optPose').value) as 'lite' | 'full',
+      worker: params.get('worker') !== '0',
     },
     status,
   );
   cameraInfo.delegate = tracker.delegateInUse;
+  cameraInfo.thread = tracker.threadMode;
+  trackerRef = tracker;
   cameraInfo.models = tracker.modelSource;
   tracker.start();
   return tracker;
@@ -349,6 +353,7 @@ function frame(now: number) {
   cpuRig.constrainGloves(playerRig.obstacles());
 
   arena.updateCamera(dt, playerRig.headPos());
+  arena.adapt(metrics.fps);
   arena.render();
 
   hudT += dt;
@@ -387,7 +392,7 @@ function updateHud() {
     `FPS ${metrics.fps.toFixed(0)}  track ${metrics.trackFps.toFixed(0)}`,
     `pose ${metrics.poseMs.mean.toFixed(1)}ms  hand ${metrics.handMs.mean.toFixed(1)}ms`,
     `latency ${lat.mean.toFixed(0)}ms (p95 ${lat.pct(0.95).toFixed(0)})`,
-    `conf ${(metrics.confidence.mean * 100).toFixed(0)}%  ${cameraInfo.delegate ?? ''}`,
+    `conf ${(metrics.confidence.mean * 100).toFixed(0)}%  ${cameraInfo.delegate ?? ''} ${trackerRef?.threadMode ?? ''}  res ${arena.pixelRatio.toFixed(2)}`,
   ];
   if (mode === 'lab') {
     lines.push(
@@ -403,14 +408,14 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.2.0',
+    app: 'FIGHTVERSE BOXING 0.2.1',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,
     screen: { w: screen.width, h: screen.height, dpr: devicePixelRatio },
     camera: cameraInfo,
     calibration: { ...solver.calib },
-    metrics: metrics.report(),
+    metrics: { ...metrics.report(), droppedCameraFrames: trackerRef?.droppedFrames ?? 0, renderPixelRatio: arena.pixelRatio },
     training: training?.summary() ?? null,
     match: match ? { round: match.round, result: match.result ? { method: match.result.method, winner: match.result.winner?.name ?? null, scores: match.result.scores } : null, player: player.stats, cpu: cpu.stats } : null,
   };
