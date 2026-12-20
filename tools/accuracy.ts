@@ -4,6 +4,8 @@ import { BoxerRig } from '../src/character/boxerRig';
 import { ActionDetector, isPunch, type ActionEvent } from '../src/combat/actionDetector';
 import type { P3, Side, TrackingFrame } from '../src/core/types';
 import { BodySolver } from '../src/tracking/bodySolver';
+import { PunchAssist } from '../src/retarget/punchAssist';
+import { clonePose } from '../src/core/types';
 import { matchHands } from '../src/tracking/tracker';
 import { FPS, makeTimeline, poseAt, segmentAt, timelineDuration } from './synthMotion';
 
@@ -40,6 +42,10 @@ async function run() {
   const rig = new BoxerRig({ skin: 0, shorts: 0, gloves: 0, trim: 0, shoes: 0 });
   const gtRig = new BoxerRig({ skin: 0, shorts: 0, gloves: 0, trim: 0, shoes: 0 });
   const det = new ActionDetector(rig, 'L');
+  const assist = new PunchAssist(rig, () => null);
+  assist.strength = Number(params.get('assist') ?? 0);
+  assist.aim = false;
+  solver.forwardGain = Number(params.get('gain') ?? 1);
   const events: ActionEvent[] = [];
   const err = { upper: [] as number[], fore: [] as number[], glove: [] as number[], gloveStrike: [] as number[], head: [] as number[] };
   let found = 0;
@@ -81,8 +87,9 @@ async function run() {
       log('calib limbs: ' + solver.endCalibration());
       calib = 'done';
     }
-    const p = solver.solve(frame);
-    if (!p) continue;
+    const p0 = solver.solve(frame);
+    if (!p0) continue;
+    const p = assist.apply(clonePose(p0), 1 / FPS);
     found++;
     rig.apply(p, 1 / FPS);
     events.push(...det.update(p, ts, 1 / FPS));

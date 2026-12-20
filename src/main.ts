@@ -4,7 +4,8 @@ import { ActionDetector, isPunch, type ActionEvent } from './combat/actionDetect
 import { CombatSystem, type HitEvent } from './combat/combatSystem';
 import { Fighter } from './combat/fighter';
 import { clamp } from './core/math';
-import { ACTION_LABEL_TH, type TrackingFrame } from './core/types';
+import { ACTION_LABEL_TH, clonePose, type TrackingFrame } from './core/types';
+import { PunchAssist } from './retarget/punchAssist';
 import { AIController, LocalTrackingController, type AIDifficulty } from './game/controllers';
 import { Match } from './game/match';
 import { Arena, FIGHT_DISTANCE } from './game/scene';
@@ -71,6 +72,8 @@ function placeRigs() {
 placeRigs();
 
 let playerCtrl: LocalTrackingController | null = null;
+const makeAssist = () => new PunchAssist(playerRig, () => ({ head: cpuRig.headPos(), body: cpuRig.bodyPos() }));
+let assist = makeAssist();
 let ai = new AIController(cpuRig, playerRig, difficulty);
 let player = new Fighter('YOU', playerRig, new ActionDetector(playerRig, stance === 'orthodox' ? 'L' : 'R'));
 let cpu = new Fighter('CPU', cpuRig, new ActionDetector(cpuRig, 'L'));
@@ -105,6 +108,9 @@ function resetFighters() {
   player = new Fighter('YOU', playerRig, new ActionDetector(playerRig, stance === 'orthodox' ? 'L' : 'R'));
   cpu = new Fighter('CPU', cpuRig, new ActionDetector(cpuRig, 'L'));
   cpu.damageMult = ai.params.dmg;
+  const strength = assist.strength;
+  assist = makeAssist();
+  assist.strength = strength;
   if (source) playerCtrl = new LocalTrackingController(source, solver);
 }
 
@@ -179,6 +185,7 @@ async function start(m: Mode) {
   solver.calib.cameraAzimuthDeg = Number(params.get('az') ?? $<HTMLSelectElement>('optAz').value);
   solver.forwardGain = Number(params.get('gain') ?? $<HTMLSelectElement>('optGain').value);
   solver.mirror = (params.get('mirror') ?? $<HTMLSelectElement>('optMirror').value) === '1';
+  assist.strength = Number(params.get('assist') ?? $<HTMLSelectElement>('optAssist').value);
   // วิดีโอตัวอย่างถ่ายจากกล้องเฉียงซ้าย 30°
   if ((params.get('source') ?? $<HTMLSelectElement>('optSource').value) === 'demo') solver.calib.cameraAzimuthDeg = 30;
   stance = $<HTMLSelectElement>('optStance').value as typeof stance;
@@ -293,7 +300,8 @@ function frame(now: number) {
   metrics.onRender(dtMs);
 
   // ผู้เล่น: ท่าทางมาจากกล้องโดยตรง
-  const pPose = playerCtrl ? playerCtrl.update(dt) : restPose.update(dt);
+  // ท่าจากกล้อง -> AI เติมหมัดให้สุด (ใช้สำเนา เพื่อไม่ให้รบกวนสถานะของตัวแก้ท่า)
+  const pPose = playerCtrl ? assist.apply(clonePose(playerCtrl.update(dt)), dt) : restPose.update(dt);
   playerRig.apply(pPose, dt);
   const af = playerCtrl?.appliedFrame;
   if (af && af !== lastLatencyFrame) {
@@ -386,6 +394,7 @@ function updateHud() {
       `slip ${f.slipX.toFixed(2)} duck ${f.duck.toFixed(2)}`,
       `yaw ${((f.yaw * 180) / Math.PI).toFixed(0)}° roll ${((f.roll * 180) / Math.PI).toFixed(0)}°`,
       `hand L:${f.handTracked.L ? '✓' : '-'} R:${f.handTracked.R ? '✓' : '-'}  guard ${player.detector.state.guard ? 'ON' : '-'}`,
+      `AI หมัด ${Math.round(assist.strength * 100)}%  L:${assist.info.L.phase === 'idle' ? '-' : assist.info.L.kind} R:${assist.info.R.phase === 'idle' ? '-' : assist.info.R.kind}`,
     );
   }
   if (recorder.recording) lines.push(`● REC ${recorder.count}`);
@@ -394,8 +403,8 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.1.5',
-    settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist },
+    app: 'FIGHTVERSE BOXING 0.2.0',
+    settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,
     screen: { w: screen.width, h: screen.height, dpr: devicePixelRatio },
