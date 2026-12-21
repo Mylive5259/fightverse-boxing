@@ -308,6 +308,18 @@ async function calibrate(full: boolean) {
     solver.beginCalibration('limbs');
     await sleep(2000);
     feed(solver.endCalibration());
+    // วัดมุมกล้อง: แขนที่ชี้ตรงไปหาคู่ต่อสู้ต้องเป็นแนวนอนไปข้างหน้า
+    ui.prompt.textContent = 'ยื่นแขนทั้งสองตรงไปข้างหน้า ระดับไหล่ ค้างไว้';
+    await sleep(1600);
+    solver.beginCalibration('reach');
+    await sleep(1600);
+    feed(solver.endCalibration());
+    // วัดการ์ดอีกครั้งหลังรู้มุมกล้อง (ใช้ปรับระยะหมัด)
+    ui.prompt.textContent = 'กลับมายกการ์ด ยืนนิ่ง…';
+    await sleep(1200);
+    solver.beginCalibration('neutral');
+    await sleep(1500);
+    feed(solver.endCalibration());
   }
   ui.prompt.textContent = 'พร้อม!';
   await sleep(700);
@@ -440,7 +452,7 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.2.4',
+    app: 'FIGHTVERSE BOXING 0.2.5',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,

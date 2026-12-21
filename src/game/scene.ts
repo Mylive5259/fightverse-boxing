@@ -23,7 +23,7 @@ import {
 
 export const RING_HALF = 3.0;
 /** ระยะห่างระหว่างนักมวยสองคน (คงที่ เพราะเกมไม่มีการเดิน) */
-export const FIGHT_DISTANCE = 0.7;
+export const FIGHT_DISTANCE = 0.82;
 
 export class Arena {
   readonly scene = new Scene();

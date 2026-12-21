@@ -88,6 +88,7 @@ export class PunchAssist {
     const head = tg ? tg.head.clone().applyMatrix4(this.inv) : null;
     const body = tg ? tg.body.clone().applyMatrix4(this.inv) : null;
     let yawDelta = 0;
+    let lungeZ = 0;
 
     const newFrame = frameTime === null || frameTime !== this.lastFrameTime;
     const fdt = frameTime === null || this.lastFrameTime === null ? dt : clamp((frameTime - this.lastFrameTime) / 1000, 0.015, 0.25);
@@ -225,7 +226,10 @@ export class PunchAssist {
       // มือซ้ายออกหมัด -> ไหล่ซ้ายไปหน้า (yaw -) / มือขวา -> yaw +
       const sign = st.kind === 'hook' ? (s === 'L' ? 1 : -1) : s === 'L' ? -1 : 1;
       yawDelta += sign * twist * e * w;
+      // หมัดตรง: ทิ้งน้ำหนักไปข้างหน้าเล็กน้อยให้หมัดถึงเป้าด้วยแขนเกือบเหยียด
+      if (st.kind === 'straight') lungeZ = Math.max(lungeZ, 0.1 * e * w);
     }
+    if (lungeZ > 0) pose.torsoOffset.z = Math.max(pose.torsoOffset.z, lungeZ);
     if (yawDelta !== 0) {
       const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), clamp(yawDelta, -0.6, 0.6));
       pose.chest.premultiply(q);

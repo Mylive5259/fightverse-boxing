@@ -33,6 +33,11 @@ export interface Calibration {
    * ตั้งกล้องเฉียง ~30° ช่วยให้หมัดตรงมีการเคลื่อนที่ในภาพ (กล้องเดียวมองความลึกได้แย่)
    */
   cameraAzimuthDeg: number;
+  /**
+   * มุมก้ม/เงยของกล้อง (องศา, + = กล้องอยู่ต่ำแล้วเงยขึ้น) — วัดจากท่า "ยื่นแขนตรงไปข้างหน้า"
+   * กล้องที่วางต่ำทำให้หมัดตรงดูเหมือนยกแขนขึ้น ต้องหมุนชดเชย
+   */
+  cameraPitchDeg: number;
 }
 
 export function defaultCalibration(): Calibration {
@@ -48,6 +53,7 @@ export function defaultCalibration(): Calibration {
     worldShoulderW: 0.34,
     hfovDeg: 74, // กล้องหน้า iPhone 13 ที่สัดส่วน 4:3 ≈ 74° (ปรับได้ด้วย ?hfov=)
     cameraAzimuthDeg: 0,
+    cameraPitchDeg: 0,
     guardForward: null,
   };
 }
@@ -100,7 +106,8 @@ export class BodySolver {
   private camRot = new Quaternion();
   private lastT = 0;
   private calibSamples: { head: [number, number][]; sw: number[]; wsw: number[]; wrists: Vector3[][]; limbs: Record<Side, [number, number][]> } | null = null;
-  private calibMode: 'neutral' | 'limbs' | null = null;
+  private calibMode: 'neutral' | 'limbs' | 'reach' | null = null;
+  private reachSamples: Vector3[] = [];
   private prevDepth: Record<Side, { el: number | null; wr: number | null }> = { L: { el: null, wr: null }, R: { el: null, wr: null } };
 
   /** ประมาณระยะผู้เล่น-กล้อง (ม.) จากความกว้างไหล่ในภาพเทียบกับขนาดจริงที่โมเดลประเมิน */
@@ -141,7 +148,10 @@ export class BodySolver {
     const image = this.imageF.apply(frame.image!, t);
     // กรอบกล้อง -> กรอบตัวละคร: หมุนรอบแกนตั้งตามมุมที่ตั้งกล้อง
     const az = (this.calib.cameraAzimuthDeg * Math.PI) / 180;
-    this.camRot.setFromAxisAngle(UP, az);
+    // ชดเชยมุมกล้อง: เงย (รอบแกน X) แล้วหัน (รอบแกน Y)
+    this.camRot
+      .setFromAxisAngle(UP, az)
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), (this.calib.cameraPitchDeg * Math.PI) / 180));
     for (let i = 0; i < 33; i++) {
       mpToChar(world[i], this.Wc[i]);
       this.W[i].copy(this.Wc[i]).applyQuaternion(this.camRot);
@@ -221,8 +231,14 @@ export class BodySolver {
         const pWr = cam.backProject(image[ix.wr], zWr);
         prev.el = zEl;
         prev.wr = zWr;
-        u.subVectors(pEl, pSh).applyQuaternion(this.camRot);
-        f.subVectors(pWr, pEl).applyQuaternion(this.camRot);
+        u.subVectors(pEl, pSh);
+        f.subVectors(pWr, pEl);
+        if (this.calibMode === 'reach') this.reachSamples.push(u.clone().add(f).normalize());
+        u.applyQuaternion(this.camRot);
+        f.applyQuaternion(this.camRot);
+      } else if (this.calibMode === 'reach') {
+        // ไม่มีข้อมูลความยาวแขน: ใช้ทิศจากโมเดลในกรอบกล้อง
+        this.reachSamples.push(new Vector3().subVectors(Wc[ix.wr], Wc[ix.sh]).normalize());
       }
       if (u.lengthSq() < 1e-8 || f.lengthSq() < 1e-8) continue;
       // ข้อจำกัดทางกายภาพของมวย: กำปั้นไม่ไปอยู่หลังแนวไหล่ (กล้องเดียวมักสับสนหน้า/หลัง)
@@ -290,8 +306,9 @@ export class BodySolver {
   }
 
   // ---------- คาลิเบรต ----------
-  beginCalibration(mode: 'neutral' | 'limbs') {
+  beginCalibration(mode: 'neutral' | 'limbs' | 'reach') {
     this.calibMode = mode;
+    this.reachSamples = [];
     this.guardSamples = { L: [], R: [] };
     this.calibSamples = { head: [], sw: [], wsw: [], wrists: [], limbs: { L: [], R: [] } };
   }
@@ -335,6 +352,19 @@ export class BodySolver {
     this.calibSamples = null;
     this.calibMode = null;
     if (!s || !mode) return 'ไม่มีข้อมูล';
+    if (mode === 'reach') {
+      // แขนชี้ตรงไปหาคู่ต่อสู้ -> ทิศที่วัดได้ในกรอบกล้องบอกมุมเงยและมุมหันของกล้อง
+      const n = this.reachSamples.length;
+      if (n < 4) return 'ข้อมูลไม่พอ (ยื่นแขนตรงไปข้างหน้าให้กล้องเห็น)';
+      const d = this.reachSamples.reduce((a, b) => a.add(b), new Vector3()).normalize();
+      if (d.z < 0.3) return 'แขนไม่ได้ชี้ไปข้างหน้า — ลองใหม่';
+      const pitch = Math.atan2(d.y, d.z);
+      const yz = Math.hypot(d.y, d.z);
+      const yaw = Math.atan2(-d.x, yz);
+      this.calib.cameraPitchDeg = clamp((pitch * 180) / Math.PI, -45, 45);
+      this.calib.cameraAzimuthDeg = clamp((yaw * 180) / Math.PI, -60, 60);
+      return `มุมกล้อง: เงย ${this.calib.cameraPitchDeg.toFixed(0)}° หัน ${this.calib.cameraAzimuthDeg.toFixed(0)}°`;
+    }
     const median = (a: number[]) => {
       const b = [...a].sort((x, y) => x - y);
       return b[Math.floor(b.length / 2)] ?? 0;

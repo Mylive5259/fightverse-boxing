@@ -96,10 +96,11 @@ describe('ตรวจจับหมัดจากการเคลื่อ�
   });
 });
 
-function setupFight() {
+function setupFight(dist = 0.7) {
+  // ทดสอบกลไกการชน (ระยะใกล้กว่าในเกม เพราะไม่มีการบิดตัว/ทิ้งน้ำหนักของผู้ช่วยหมัด)
   const p = new BoxerRig(look);
   const c = new BoxerRig(look);
-  c.root.position.set(0, 0, FIGHT_DISTANCE);
+  c.root.position.set(0, 0, dist);
   c.root.rotation.y = Math.PI;
   c.root.updateMatrixWorld(true);
   const ai = new AIController(c, p, 'normal');
@@ -163,8 +164,8 @@ describe('ระบบต่อสู้ (ชนจริงระหว่า�
     drivePunch(p, pose, 'L', (k) => start.clone().lerp(head, k), 2.0, () => combat.step(player, cpu));
     expect(hits.length).toBe(0);
   });
-  it('AI ต่อยจริงด้วย IK เข้าหน้าผู้เล่นที่ไม่ป้องกัน', () => {
-    const { p, c, ai, player, cpu, combat, hits } = setupFight();
+  it('AI ต่อยจริงด้วย IK เข้าหน้าผู้เล่นที่ไม่ป้องกัน (ระยะจริงในเกม)', () => {
+    const { p, c, ai, player, cpu, combat, hits } = setupFight(FIGHT_DISTANCE);
     p.apply(makeRestPose(), 0); // ผู้เล่นปล่อยแขน
     ai.enabled = true;
     ai.throwPunch('cross', 'head', 1);

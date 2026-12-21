@@ -121,7 +121,6 @@ describe('ตั้งกล้องเฉียง (camera azimuth)', () => {
 
 import { enforceFistInFront, solveRayDepth } from '../src/tracking/bodySolver';
 import { makeRestPose } from '../src/core/types';
-import { FIGHT_DISTANCE } from '../src/game/scene';
 
 describe('กันหมัดไปด้านหลัง / ทะลุคู่ต่อสู้ (จากการทดสอบบน iPhone จริง)', () => {
   it('solveRayDepth: ถ้าโมเดลไม่แน่ใจ เลือกคำตอบที่อยู่ด้านหน้า', () => {
@@ -142,7 +141,7 @@ describe('กันหมัดไปด้านหลัง / ทะลุค�
   it('นวมที่ต่อยเลยเข้าไปในศีรษะคู่ต่อสู้ ถูกหยุดที่ผิว ไม่ทะลุออกด้านหลัง', () => {
     const p = new BoxerRig(look);
     const c = new BoxerRig(look);
-    c.root.position.set(0, 0, FIGHT_DISTANCE - 0.1); // ใกล้ขึ้นเพื่อให้แขนยาวพอทะลุ
+    c.root.position.set(0, 0, 0.55); // ใกล้มากเพื่อให้แขนยาวพอทะลุ
     c.root.rotation.y = Math.PI;
     c.root.updateMatrixWorld(true);
     c.apply(makeRestPose(), 0);

@@ -214,13 +214,15 @@ export class BoxerRig {
     const off = pose.torsoOffset;
     const down = this.downAmount;
     // duck: สะโพกลง ~90% (เข่างอด้วย IK) ที่เหลือมาจากการก้มอก
-    this.hips.position.set(off.x * 0.3, DIM.hipH + Math.min(0, off.y) * 0.9 - down * 0.55, -down * 0.25);
+    // off.z = ทิ้งน้ำหนักไปข้างหน้าตอนต่อย (เท้ายังอยู่กับที่ด้วย IK — ไม่ใช่การเดิน)
+    this.hips.position.set(off.x * 0.3, DIM.hipH + Math.min(0, off.y) * 0.9 - down * 0.55, -down * 0.25 + clamp(off.z, -0.1, 0.22) * 0.6);
     const chestE = new Euler().setFromQuaternion(pose.chest, 'YXZ');
     const hipsQ = new Quaternion().setFromEuler(new Euler(-down * 0.4, chestE.y * 0.45, 0, 'YXZ'));
     // slip: เอียงกระดูกสันหลังให้ศีรษะเลื่อนไปข้างตามที่ผู้เล่นทำ
     const spineLen = 0.5; // ระยะจากจุดหมุนกระดูกสันหลังถึงศีรษะโดยประมาณ
     const roll = -Math.asin(clamp(off.x / spineLen, -0.85, 0.85));
-    const spineQ = hipsQ.clone().multiply(new Quaternion().setFromEuler(new Euler(down * 0.5, 0, roll * 0.5, 'YXZ')));
+    const lean = clamp(off.z, 0, 0.22) * 1.2; // ก้มลำตัวไปหน้าตามน้ำหนักที่ทิ้ง
+    const spineQ = hipsQ.clone().multiply(new Quaternion().setFromEuler(new Euler(down * 0.5 + lean, 0, roll * 0.5, 'YXZ')));
     // อก: yaw/pitch จากผู้เล่น, การเอียงข้าง (roll) ส่วนใหญ่มาจากระยะ slip เพื่อให้ศีรษะเลื่อนตรงกับผู้เล่นจริง
     const chestQ = new Quaternion().setFromEuler(new Euler(chestE.x, chestE.y, roll + 0.3 * (chestE.z - roll), 'YXZ'));
     if (down > 0) chestQ.slerp(spineQ, down);

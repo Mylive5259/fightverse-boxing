@@ -204,13 +204,19 @@ export class AIController implements FighterController {
     }
     p.chest.setFromEuler(new Euler(pitch, yaw, 0, 'YXZ'));
     p.head.setFromEuler(new Euler(0, yaw * 0.3, 0, 'YXZ'));
-    p.torsoOffset.set(offX, offY, 0);
+    // ทิ้งน้ำหนักเข้าหาคู่ต่อสู้ตอนต่อย (ไม่ขยับเท้า)
+    let lunge = 0;
+    if (atk) {
+      const kk = atk.phase === 'windup' ? 0 : atk.phase === 'strike' ? clamp(atk.t / this.params.strikeTime, 0, 1) : 1 - clamp(atk.t / 0.25, 0, 1);
+      lunge = 0.2 * kk;
+    }
+    p.torsoOffset.set(offX, offY, lunge);
     p.confidence = 1;
 
     // ---- แขน (IK) ----
     // ตำแหน่งไหล่โดยประมาณใน root space จากท่าของอก
     const chestQ = p.chest;
-    const chestPos = new Vector3(offX * 0.6, DIM.hipH + 0.1 + DIM.spine + offY * 0.8, 0);
+    const chestPos = new Vector3(offX * 0.6, DIM.hipH + 0.1 + DIM.spine + offY * 0.8, lunge * 0.6 + lunge * 1.2 * 0.23);
     for (const s of ['L', 'R'] as Side[]) {
       const sx = s === 'L' ? 1 : -1;
       const sh = chestPos.clone().add(new Vector3(sx * DIM.shoulderX, DIM.shoulderY, 0).applyQuaternion(chestQ));
