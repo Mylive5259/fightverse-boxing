@@ -8,6 +8,9 @@ export class TrackingRecorder {
   private frames: TrackingFrame[] = [];
   private t0 = 0;
   recording = false;
+  get startedAt() {
+    return this.t0;
+  }
   start() {
     this.frames = [];
     this.t0 = performance.now();

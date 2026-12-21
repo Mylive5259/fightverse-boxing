@@ -124,9 +124,9 @@ export class PunchAssist {
           // เรียนรู้ระยะพักของแขน (ท่าการ์ดของผู้เล่นคนนี้)
           if (speed < 0.6) st.restDist = lerp(st.restDist, dist, 1 - Math.exp(-fdt * 2));
           // เริ่มต่อย: ต้องเร็วจริงต่อเนื่อง 2 เฟรมกล้อง (กันสัญญาณสั่น) หรือเร็วมากใน 1 เฟรม
-          const fastOut = speed > 1.4 && outward > 0.8;
-          const fastUp = speed > 1.6 && vel.y > 1.1;
-          const strong = (speed > 2.4 && outward > 1.6) || (speed > 2.6 && vel.y > 1.8);
+          const fastOut = speed > 1.2 && outward > 0.6;
+          const fastUp = speed > 1.4 && vel.y > 1.0;
+          const strong = (speed > 2.0 && outward > 1.3) || (speed > 2.3 && vel.y > 1.6);
           const trigger = strong || ((fastOut || fastUp) && st.armed);
           st.armed = fastOut || fastUp;
           if (trigger) {

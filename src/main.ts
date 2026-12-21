@@ -224,7 +224,13 @@ async function start(m: Mode) {
       combat.tuning.damageScale = 1;
     } else if (m === 'training') {
       training = new TrainingSession(ai, Number(params.get('reps') ?? 3));
-      training.onPrompt = (_p, label) => (ui.prompt.textContent = label);
+      // บันทึกการติดตามตลอดการฝึกอัตโนมัติ (พร้อมคำสั่งแต่ละท่า) เพื่อใช้ปรับระบบจากการเคลื่อนไหวจริง
+      recorder.start();
+      trainingPrompts.length = 0;
+      training.onPrompt = (p, label) => {
+        ui.prompt.textContent = label;
+        trainingPrompts.push({ action: p, t: performance.now() - recorder.startedAt });
+      };
       training.onResult = (r) => feed(`${r.correct ? '✓' : '✗'} ${ACTION_LABEL_TH[r.prompt]}${r.detected && !r.correct ? ` → ${ACTION_LABEL_TH[r.detected]}` : ''}${r.reactionMs ? ` · ${Math.round(r.reactionMs)} ms` : ''}`);
       combat.tuning.damageScale = 0.4;
     }
@@ -294,6 +300,8 @@ async function calibrate(full: boolean) {
 let last = performance.now();
 let lastLatencyFrame: TrackingFrame | null = null;
 let hudT = 0;
+let lastRecording: string | null = null;
+const trainingPrompts: { action: unknown; t: number }[] = [];
 let renderCost = 0;
 const restPose = new AIController(playerRig, cpuRig, 'easy');
 restPose.enabled = false;
@@ -345,6 +353,7 @@ function frame(now: number) {
       training.update(dt, now, pEvents);
       if (training.done && !ui.panel.dataset.shown) {
         ui.panel.dataset.shown = '1';
+        if (recorder.recording) lastRecording = recorder.stop({ ...buildReport(), prompts: trainingPrompts, results: training.results });
         showReport();
       }
     }
@@ -412,7 +421,7 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.2.2',
+    app: 'FIGHTVERSE BOXING 0.2.3',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,
@@ -445,6 +454,7 @@ function showReport() {
     </table>
     ${r.training ? `<h3>ความแม่นยำการตรวจท่า (Training): ${Math.round(r.training.overall * 100)}% จาก ${r.training.n} ครั้ง</h3><table><tr><th>ท่า</th><th>ครั้ง</th><th>ถูก</th><th>reaction</th><th>สับสนเป็น</th></tr>${rows}</table>` : ''}
     <p style="color:var(--dim)">Latency นี้ยังไม่รวมความหน่วงของเซ็นเซอร์กล้องและจอ</p>
+    ${lastRecording ? '<button class="btn primary" id="btnShareRec">ส่งไฟล์บันทึกการเคลื่อนไหว (สำหรับปรับระบบ)</button>' : ''}
     <button class="btn" id="btnCopy">คัดลอกผลเป็น JSON</button>
     <button class="btn" id="btnClose">ปิด</button>`;
   ui.panel.classList.remove('hidden');
@@ -457,6 +467,8 @@ function showReport() {
     }
   };
   $('btnClose').onclick = () => ui.panel.classList.add('hidden');
+  const sr = document.getElementById('btnShareRec');
+  if (sr && lastRecording) sr.onclick = () => shareFile(`fightverse-training-${Date.now()}.json`, lastRecording!);
 }
 
 function download(name: string, text: string) {
@@ -464,6 +476,21 @@ function download(name: string, text: string) {
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   a.download = name;
   a.click();
+}
+
+/** ส่งไฟล์ผ่านเมนูแชร์ของ iPhone (บันทึกลง ไฟล์ / AirDrop / แอปแชต) ถ้าไม่ได้ก็ดาวน์โหลด */
+async function shareFile(name: string, text: string) {
+  const file = new File([text], name, { type: 'application/json' });
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+  try {
+    if (nav.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      return;
+    }
+  } catch (e) {
+    if ((e as DOMException).name === 'AbortError') return;
+  }
+  download(name, text);
 }
 
 // ---------- ปุ่ม ----------
@@ -483,8 +510,10 @@ $('btnRec').onclick = () => {
     recorder.start();
     $('btnRec').textContent = 'หยุดบันทึก';
   } else {
-    download(`fightverse-tracking-${Date.now()}.json`, recorder.stop({ ...buildReport() }));
+    const json = recorder.stop({ ...buildReport() });
     $('btnRec').textContent = 'บันทึก';
+    lastRecording = json;
+    shareFile(`fightverse-rec-${Date.now()}.json`, json);
   }
 };
 
