@@ -154,12 +154,13 @@ export class Arena {
   }
 
   /** ปรับความละเอียดอัตโนมัติ: FPS ต่ำกว่า 55 นาน ๆ -> ลดความละเอียด, สูงต่อเนื่อง -> เพิ่มคืน */
-  adapt(fps: number) {
+  adapt(fps: number, renderMs: number) {
     const now = performance.now();
     if (now - this.adaptT < 1500 || fps <= 0) return;
     this.adaptT = now;
     let r = this.pixelRatio;
-    if (fps < 52 && r > 0.75) r = Math.max(0.75, r - 0.25);
+    // ลดความละเอียดเฉพาะเมื่อการวาดภาพเองเป็นตัวช้า (ไม่ใช่เพราะเบราว์เซอร์จำกัด 30 FPS เช่นโหมดประหยัดพลังงาน)
+    if (fps < 52 && renderMs > 9 && r > 1) r = Math.max(1, r - 0.25);
     else if (fps > 58 && r < this.maxRatio) r = Math.min(this.maxRatio, r + 0.125);
     if (r !== this.pixelRatio) {
       this.pixelRatio = r;

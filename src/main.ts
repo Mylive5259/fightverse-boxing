@@ -294,6 +294,7 @@ async function calibrate(full: boolean) {
 let last = performance.now();
 let lastLatencyFrame: TrackingFrame | null = null;
 let hudT = 0;
+let renderCost = 0;
 const restPose = new AIController(playerRig, cpuRig, 'easy');
 restPose.enabled = false;
 
@@ -305,7 +306,8 @@ function frame(now: number) {
 
   // ผู้เล่น: ท่าทางมาจากกล้องโดยตรง
   // ท่าจากกล้อง -> AI เติมหมัดให้สุด (ใช้สำเนา เพื่อไม่ให้รบกวนสถานะของตัวแก้ท่า)
-  const pPose = playerCtrl ? assist.apply(clonePose(playerCtrl.update(dt)), dt) : restPose.update(dt);
+  const tracked = playerCtrl ? playerCtrl.update(dt) : null;
+  const pPose = playerCtrl && tracked ? assist.apply(clonePose(tracked), dt, playerCtrl.appliedFrame?.frameTime ?? null) : restPose.update(dt);
   playerRig.apply(pPose, dt);
   const af = playerCtrl?.appliedFrame;
   if (af && af !== lastLatencyFrame) {
@@ -353,8 +355,10 @@ function frame(now: number) {
   cpuRig.constrainGloves(playerRig.obstacles());
 
   arena.updateCamera(dt, playerRig.headPos());
-  arena.adapt(metrics.fps);
+  const r0 = performance.now();
   arena.render();
+  renderCost = renderCost * 0.95 + (performance.now() - r0) * 0.05;
+  arena.adapt(metrics.fps, renderCost);
 
   hudT += dt;
   if (hudT > 0.1) {
@@ -408,7 +412,7 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.2.1',
+    app: 'FIGHTVERSE BOXING 0.2.2',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,

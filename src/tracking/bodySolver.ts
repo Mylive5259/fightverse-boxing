@@ -323,7 +323,7 @@ export class BodySolver {
       this.calib.wristJitterMm = Math.sqrt(acc / n) * 1000;
       return `ท่าการ์ดปกติ OK (${s.head.length} เฟรม, ข้อมือสั่น ${this.calib.wristJitterMm.toFixed(1)} มม. RMS)`;
     }
-    if (s.limbs.L.length < 10) return 'ข้อมูลไม่พอ';
+    if (s.limbs.L.length < 5) return 'ข้อมูลไม่พอ (ไม่เห็นแขนทั้งสองข้าง — ลองถอยห่างกล้อง)';
     for (const side of ['L', 'R'] as Side[]) {
       // ใช้ percentile สูง: ตอนกางแขนตรงความยาวที่วัดได้ควรยาวที่สุด
       const up = s.limbs[side].map((x) => x[0]).sort((a, b) => a - b);

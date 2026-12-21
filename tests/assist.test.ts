@@ -50,8 +50,8 @@ function run(side: Side, path: (k: number) => Vector3, opts: { dur?: number; pol
 }
 
 describe('AI Punch Assist (เติมหมัดให้สุด)', () => {
-  it('แย็บที่กล้องเห็นพุ่งไปหน้าแค่ 14 ซม. -> ตัวละครเหยียดแขนสุดและเข้าเป้าศีรษะคู่ต่อสู้', () => {
-    const { frames, head } = run('L', (k) => new Vector3(-0.04 * k, 0.03 * k, 0.14 * k), { dur: 0.12 });
+  it('แย็บที่กล้องเห็นพุ่งไปหน้าแค่ 20 ซม. -> ตัวละครเหยียดแขนสุดและเข้าเป้าศีรษะคู่ต่อสู้', () => {
+    const { frames, head } = run('L', (k) => new Vector3(-0.05 * k, 0.04 * k, 0.2 * k), { dur: 0.12 });
     const best = Math.max(...frames.map((f) => f.dist));
     expect(frames.some((f) => f.kind === 'straight' && f.phase !== 'idle')).toBe(true);
     expect(best).toBeGreaterThan(REACH * 0.85);
@@ -59,22 +59,45 @@ describe('AI Punch Assist (เติมหมัดให้สุด)', () => {
     expect(closest).toBeLessThan(DIM.headR + DIM.gloveR + 0.06);
   });
   it('ไม่มีผู้ช่วย (strength 0) -> หมัดสั้นตามที่กล้องเห็น', () => {
-    const { frames } = run('L', (k) => new Vector3(-0.04 * k, 0.03 * k, 0.14 * k), { dur: 0.12, strength: 0 });
+    const { frames } = run('L', (k) => new Vector3(-0.05 * k, 0.04 * k, 0.2 * k), { dur: 0.12, strength: 0 });
     expect(Math.max(...frames.map((f) => f.dist))).toBeLessThan(REACH * 0.8);
   });
   it('ฮุกซ้าย (ศอกยก เคลื่อนเข้ากลางด้านข้าง) ถูกจัดเป็น hook', () => {
-    const { frames } = run('L', (k) => new Vector3(-0.3 * k, 0.05 * k, 0.04 * k), { dur: 0.2, pole: new Vector3(0.6, 0.6, -0.4) });
+    const { frames } = run('L', (k) => new Vector3(-0.34 * k, 0.05 * k, 0.05 * k), { dur: 0.15, pole: new Vector3(0.6, 0.6, -0.4) });
     expect(frames.find((f) => f.phase !== 'idle')?.kind).toBe('hook');
   });
   it('อัปเปอร์คัตขวา (พุ่งขึ้น) ถูกจัดเป็น upper', () => {
     // ลดนวมลงระดับอก (ช้า) แล้วพุ่งขึ้นเร็ว — กล้องเห็นการพุ่งไปหน้าน้อย
-    const { frames } = run('R', (k) => new Vector3(0.03 * k, 0.32 * k, 0.05 * k), { dur: 0.15, pole: new Vector3(-0.3, -1, 0.3), from: new Vector3(0, -0.28, -0.02) });
+    const { frames } = run('R', (k) => new Vector3(0.03 * k, 0.36 * k, 0.05 * k), { dur: 0.12, pole: new Vector3(-0.3, -1, 0.3), from: new Vector3(0, -0.28, -0.02) });
     expect(frames.find((f) => f.phase !== 'idle')?.kind).toBe('upper');
   });
   it('ขยับช้าๆ ไม่ถูกเติม และหลังดึงกลับคืนสู่การติดตามล้วน', () => {
     const slow = run('L', (k) => new Vector3(0, 0, 0.12 * k), { dur: 1.5 });
     expect(slow.frames.every((f) => f.phase === 'idle')).toBe(true);
-    const fast = run('L', (k) => new Vector3(-0.04 * k, 0.03 * k, 0.14 * k), { dur: 0.12 });
+    const fast = run('L', (k) => new Vector3(-0.05 * k, 0.04 * k, 0.2 * k), { dur: 0.12 });
     expect(fast.frames[fast.frames.length - 1].phase).toBe('idle');
+  });
+});
+
+describe('0.2.2: ไม่ออกหมัดเองเมื่อสัญญาณสั่น', () => {
+  it('ข้อมือสั่นแบบสุ่ม ±3.5 ซม. ทุกเฟรม ไม่ทำให้ AI ออกหมัด', () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.07;
+    const { frames } = run('L', () => new Vector3(rnd(), rnd(), rnd()), { dur: 2.0 });
+    expect(frames.filter((f) => f.phase !== 'idle').length).toBe(0);
+  });
+  it('ระหว่างเฟรมกล้อง (เรนเดอร์ 60 FPS แต่กล้อง 10 FPS) ไม่คิดความเร็วซ้ำจนเกิดหมัดผี', () => {
+    const p = new BoxerRig(look);
+    const assist = new PunchAssist(p, () => null);
+    const pose = guardPose(p);
+    let phaseHit = false;
+    for (let i = 0; i < 120; i++) {
+      // ทุก 6 เฟรมเรนเดอร์ จึงมีเฟรมกล้องใหม่ที่ขยับ 3 ซม. (0.3 m/s จริง)
+      if (i % 6 === 0) pose.arms.L.fore.applyAxisAngle(new Vector3(1, 0, 0), i % 12 === 0 ? 0.1 : -0.1);
+      const out = assist.apply(clonePose(pose), 1 / 60, Math.floor(i / 6) * 100);
+      p.apply(out, 1 / 60);
+      if (assist.info.L.phase !== 'idle') phaseHit = true;
+    }
+    expect(phaseHit).toBe(false);
   });
 });

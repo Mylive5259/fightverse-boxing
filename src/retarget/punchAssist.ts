@@ -29,6 +29,9 @@ interface ArmState {
   restDist: number;
   extT: number;
   aimZone: 'head' | 'body';
+  vel: Vector3;
+  armed: boolean;
+  hist: { p: Vector3; dt: number }[];
 }
 
 export interface AssistTargets {
@@ -60,6 +63,7 @@ export class PunchAssist {
   };
   private st: Record<Side, ArmState> = { L: this.fresh(), R: this.fresh() };
   private inv = new Matrix4();
+  private lastFrameTime: number | null = null;
   readonly lead: Side;
 
   constructor(
@@ -70,11 +74,11 @@ export class PunchAssist {
   }
 
   private fresh(): ArmState {
-    return { phase: 'idle', kind: 'straight', k: 0, t: 0, start: new Vector3(), prevTrack: null, peakDist: 0, restDist: 0.3, extT: 0.18, aimZone: 'head' };
+    return { phase: 'idle', kind: 'straight', k: 0, t: 0, start: new Vector3(), prevTrack: null, peakDist: 0, restDist: 0.3, extT: 0.18, aimZone: 'head', vel: new Vector3(), armed: false, hist: [] };
   }
 
   /** ปรับท่า (แก้ไข pose ที่ส่งเข้ามา — ควรส่งสำเนา) */
-  apply(pose: PoseTarget, dt: number): PoseTarget {
+  apply(pose: PoseTarget, dt: number, frameTime: number | null = null): PoseTarget {
     if (this.strength <= 0 || dt <= 0) {
       for (const s of ['L', 'R'] as Side[]) this.info[s].phase = 'idle';
       return pose;
@@ -85,6 +89,10 @@ export class PunchAssist {
     const body = tg ? tg.body.clone().applyMatrix4(this.inv) : null;
     let yawDelta = 0;
 
+    const newFrame = frameTime === null || frameTime !== this.lastFrameTime;
+    const fdt = frameTime === null || this.lastFrameTime === null ? dt : clamp((frameTime - this.lastFrameTime) / 1000, 0.015, 0.25);
+    if (newFrame) this.lastFrameTime = frameTime;
+
     for (const s of ['L', 'R'] as Side[]) {
       const st = this.st[s];
       const sx = s === 'L' ? 1 : -1;
@@ -94,21 +102,39 @@ export class PunchAssist {
       const track = sh.clone().addScaledVector(arm.upper, L1).addScaledVector(arm.fore, L2);
       const rel = track.clone().sub(sh);
       const dist = rel.length();
-      const vel = st.prevTrack ? track.clone().sub(st.prevTrack).divideScalar(dt) : new Vector3();
-      st.prevTrack = track.clone();
+      // ความเร็วคำนวณเฉพาะตอนมีเฟรมกล้องใหม่ โดยใช้เวลาระหว่างเฟรมกล้องจริง
+      // (เดิมคำนวณทุกเฟรมเรนเดอร์ ทำให้ความเร็วกระโดดผิด ๆ แล้วตัวละครออกหมัดเองทั้งที่ผู้เล่นไม่ได้ต่อย)
+      if (newFrame) {
+        // เฉลี่ยความเร็ว 2 ช่วงเฟรมกล้อง: สัญญาณสั่นแบบสุ่มหักล้างกัน แต่หมัดจริงเคลื่อนไปทางเดียวต่อเนื่อง
+        st.hist.push({ p: track.clone(), dt: fdt });
+        if (st.hist.length > 3) st.hist.shift();
+        if (st.hist.length >= 3) {
+          const span = st.hist[1].dt + st.hist[2].dt;
+          st.vel = track.clone().sub(st.hist[0].p).divideScalar(span);
+        } else st.vel = st.prevTrack ? track.clone().sub(st.prevTrack).divideScalar(fdt) : new Vector3();
+        st.prevTrack = track.clone();
+      }
+      const vel = st.vel;
       const speed = vel.length();
       const outward = dist > 1e-4 ? vel.dot(rel) / dist : 0;
 
       switch (st.phase) {
-        case 'idle':
+        case 'idle': {
+          if (!newFrame) break;
           // เรียนรู้ระยะพักของแขน (ท่าการ์ดของผู้เล่นคนนี้)
-          if (speed < 0.6) st.restDist = lerp(st.restDist, dist, 1 - Math.exp(-dt * 2));
-          // เริ่มต่อย: นวมพุ่งออกจากตัวเร็ว หรือพุ่งขึ้นเร็ว (อัปเปอร์คัต)
-          if ((speed > 1.0 && outward > 0.5) || (speed > 1.2 && vel.y > 0.9)) {
+          if (speed < 0.6) st.restDist = lerp(st.restDist, dist, 1 - Math.exp(-fdt * 2));
+          // เริ่มต่อย: ต้องเร็วจริงต่อเนื่อง 2 เฟรมกล้อง (กันสัญญาณสั่น) หรือเร็วมากใน 1 เฟรม
+          const fastOut = speed > 1.4 && outward > 0.8;
+          const fastUp = speed > 1.6 && vel.y > 1.1;
+          const strong = (speed > 2.4 && outward > 1.6) || (speed > 2.6 && vel.y > 1.8);
+          const trigger = strong || ((fastOut || fastUp) && st.armed);
+          st.armed = fastOut || fastUp;
+          if (trigger) {
+            st.armed = false;
             st.phase = 'extend';
             st.t = 0;
             st.k = 0;
-            st.start.copy(st.prevTrack ? track.clone().addScaledVector(vel, -dt) : track);
+            st.start.copy(track.clone().addScaledVector(vel, -fdt));
             st.peakDist = dist;
             st.kind = classify(s, vel, arm.upper, arm.fore, track, sh);
             // หมัดเร็ว = ใช้เวลาเหยียดสั้น (ตามความเร็วจริงของผู้เล่น)
@@ -116,13 +142,14 @@ export class PunchAssist {
             st.aimZone = body && track.y < sh.y - 0.14 && st.kind !== 'upper' ? 'body' : 'head';
           }
           break;
+        }
         case 'extend': {
           st.t += dt;
           st.peakDist = Math.max(st.peakDist, dist);
-          // ช่วงแรก (~100ms) ยังเปลี่ยนชนิดหมัดได้ เมื่อเห็นการเคลื่อนที่มากขึ้น
-          if (st.t < 0.1) {
+          // ช่วงแรก (~120ms) ยังเปลี่ยนชนิดหมัดได้ เมื่อเห็นการเคลื่อนที่มากขึ้น
+          if (newFrame && st.t < 0.12) {
             const d = track.clone().sub(st.start);
-            if (d.length() > 0.04) st.kind = classify(s, d.divideScalar(Math.max(st.t, dt)), arm.upper, arm.fore, track, sh);
+            if (d.length() > 0.05) st.kind = classify(s, d.divideScalar(Math.max(st.t, fdt)), arm.upper, arm.fore, track, sh);
           }
           const pushing = outward > 0.2 || speed > 0.8;
           st.k = Math.min(1, st.k + (dt / st.extT) * (pushing ? 1 : 0.4));
@@ -136,8 +163,8 @@ export class PunchAssist {
         case 'hold':
           st.t += dt;
           st.peakDist = Math.max(st.peakDist, dist);
-          // ดึงกลับเมื่อผู้เล่นดึงกลับจริง หรือแขนกลับมาใกล้ระยะการ์ด
-          if (dist < st.peakDist - 0.06 || dist < st.restDist + 0.05 || (st.t > 0.25 && outward < -0.5)) st.phase = 'retract';
+          // ดึงกลับเมื่อผู้เล่นดึงกลับจริง หรือแขนกลับมาใกล้ระยะการ์ด หรือค้างนานเกิน
+          if (dist < st.peakDist - 0.06 || dist < st.restDist + 0.05 || (st.t > 0.25 && outward < -0.5) || st.t > 0.8) st.phase = 'retract';
           break;
         case 'retract':
           st.k = Math.max(0, st.k - dt / 0.16);
