@@ -189,7 +189,7 @@ export class AIController implements FighterController {
         const k = clamp(atk.t / this.params.strikeTime, 0, 1);
         const twist = atk.side === this.lead ? 0.35 : 0.65; // หมัดหลังบิดลำตัวมากกว่า
         yaw += rotSign * lerp(-0.15, twist, k);
-        pitch += 0.12 * k; // ทิ้งน้ำหนักไปข้างหน้า
+        pitch += 0.28 * k; // ทิ้งน้ำหนักไปข้างหน้า
         if (atk.type.startsWith('upper')) offY -= 0.05 * (1 - k);
         if (atk.t >= this.params.strikeTime) {
           atk.phase = 'retract';
@@ -198,7 +198,7 @@ export class AIController implements FighterController {
       } else {
         const k = clamp(atk.t / 0.25, 0, 1);
         yaw += rotSign * lerp(atk.side === this.lead ? 0.35 : 0.65, 0, k);
-        pitch += 0.12 * (1 - k);
+        pitch += 0.28 * (1 - k);
         if (atk.t >= 0.25) this.attack = null;
       }
     }

@@ -278,6 +278,25 @@ async function calibrate(full: boolean) {
     ui.prompt.textContent = 'ยังมองไม่เห็นผู้เล่น — ปรับมุมกล้อง';
     await waitForPose(60000);
   }
+  // ระยะใกล้เกินไปทำให้หมัดพุ่งเข้ากล้องผิดรูปมาก (มุมมองบิด) -> ให้ถอยจนได้ ~1.6 ม. ขึ้นไป
+  const t0 = performance.now();
+  let okSince = 0;
+  while (performance.now() - t0 < 15000) {
+    const f = source?.latest();
+    const d = f ? solver.estimateDistance(f) : null;
+    if (d !== null) {
+      if (d >= 1.6) {
+        okSince ||= performance.now();
+        ui.prompt.textContent = `ระยะดี (~${d.toFixed(1)} ม.) ยืนนิ่ง…`;
+        if (performance.now() - okSince > 800) break;
+      } else {
+        okSince = 0;
+        ui.prompt.textContent = `ใกล้กล้องเกินไป (~${d.toFixed(1)} ม.) — ถอยหลังให้ห่าง ~2 ม.`;
+      }
+    }
+    await sleep(150);
+  }
+  cameraInfo.distanceM = source?.latest() ? Number(solver.estimateDistance(source.latest()!)?.toFixed(2)) : null;
   ui.prompt.textContent = 'ยกการ์ด ยืนนิ่ง…';
   await sleep(1200);
   solver.beginCalibration('neutral');
@@ -421,7 +440,7 @@ function updateHud() {
 
 function buildReport() {
   return {
-    app: 'FIGHTVERSE BOXING 0.2.3',
+    app: 'FIGHTVERSE BOXING 0.2.4',
     settings: { forwardGain: solver.forwardGain, mirror: solver.mirror, depthAssist: solver.depthAssist, punchAssist: assist.strength },
     time: new Date().toString(),
     userAgent: navigator.userAgent,

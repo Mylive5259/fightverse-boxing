@@ -1,6 +1,7 @@
 import { Euler, Quaternion, Vector3 } from 'three';
 import { clamp, lerp, mpToChar, quatFromBasisPair } from '../core/math';
 import { HAND, POSE, makeRestPose, type P3, type PoseTarget, type Side, type TrackingFrame } from '../core/types';
+import { solveArmIK } from '../retarget/armIK';
 import { LandmarkFilter } from './oneEuro';
 
 /**
@@ -18,6 +19,11 @@ export interface Calibration {
   hasLimbs: boolean;
   /** ความสั่นของข้อมือตอนยืนนิ่ง (มม., RMS) — ตัวชี้วัดคุณภาพการติดตาม */
   wristJitterMm: number | null;
+  /**
+   * ระยะนวมไปข้างหน้าไหล่ (ม., สัดส่วนแขนตัวละคร) ตอนผู้เล่นยืนการ์ด — วัดตอนคาลิเบรต
+   * ใช้ปรับสเกลระยะหมัด: การ์ดของผู้เล่น -> การ์ดของตัวละคร, แขนเหยียดสุด -> เหยียดสุด
+   */
+  guardForward: Record<Side, number> | null;
   /** ความกว้างไหล่ตามหน่วยของ MediaPipe world (ม.) ตอนท่าปกติ */
   worldShoulderW: number;
   /** มุมมองแนวนอนของกล้องหน้า (องศา) ใช้คำนวณระยะผู้เล่น-กล้อง */
@@ -42,6 +48,7 @@ export function defaultCalibration(): Calibration {
     worldShoulderW: 0.34,
     hfovDeg: 74, // กล้องหน้า iPhone 13 ที่สัดส่วน 4:3 ≈ 74° (ปรับได้ด้วย ?hfov=)
     cameraAzimuthDeg: 0,
+    guardForward: null,
   };
 }
 
@@ -79,7 +86,10 @@ export class BodySolver {
   /** กลับซ้าย-ขวา: บางเบราว์เซอร์/อุปกรณ์ส่งภาพกล้องหน้าแบบกลับด้านมา */
   mirror = false;
   /** ขยายการเคลื่อนที่ไปด้านหน้า (กล้องเดียวมักประเมินความลึกของหมัดต่ำกว่าจริง) */
-  forwardGain = 1.5;
+  forwardGain = 1;
+  /** ระยะนวมไปข้างหน้าไหล่ของตัวละครตอนการ์ด (ม.) */
+  charGuardForward = 0.22;
+  private guardSamples: Record<Side, number[]> = { L: [], R: [] };
   private worldF = new LandmarkFilter(1.0, 4.0);
   private imageF = new LandmarkFilter(1.0, 4.0);
   private handF: Record<Side, LandmarkFilter> = { L: new LandmarkFilter(1.0, 4.0), R: new LandmarkFilter(1.0, 4.0) };
@@ -92,6 +102,19 @@ export class BodySolver {
   private calibSamples: { head: [number, number][]; sw: number[]; wsw: number[]; wrists: Vector3[][]; limbs: Record<Side, [number, number][]> } | null = null;
   private calibMode: 'neutral' | 'limbs' | null = null;
   private prevDepth: Record<Side, { el: number | null; wr: number | null }> = { L: { el: null, wr: null }, R: { el: null, wr: null } };
+
+  /** ประมาณระยะผู้เล่น-กล้อง (ม.) จากความกว้างไหล่ในภาพเทียบกับขนาดจริงที่โมเดลประเมิน */
+  estimateDistance(frame: TrackingFrame): number | null {
+    if (!frame.world || !frame.image) return null;
+    const l = frame.image[POSE.L_SHOULDER];
+    const r = frame.image[POSE.R_SHOULDER];
+    const swPx = Math.hypot((l.x - r.x) * frame.videoWidth, (l.y - r.y) * frame.videoHeight);
+    const wl = frame.world[POSE.L_SHOULDER];
+    const wr = frame.world[POSE.R_SHOULDER];
+    const swW = Math.max(Math.hypot(wl.x - wr.x, wl.y - wr.y), 0.15);
+    const fpx = Math.max(frame.videoWidth, frame.videoHeight) / 2 / Math.tan(((this.calib.hfovDeg * Math.PI) / 180) / 2);
+    return swPx > 1 ? fpx / (swPx / swW) : null;
+  }
 
   /** แบบจำลองกล้อง pinhole: ระยะผู้เล่น D จากความกว้างไหล่ในภาพ + มุมมองกล้อง */
   cameraModel(frame: TrackingFrame) {
@@ -210,6 +233,19 @@ export class BodySolver {
       }
       u.normalize();
       f.normalize();
+      // ---- ปรับสเกลระยะหมัดตามการ์ดของผู้เล่น ----
+      // ตำแหน่งนวมตามสัดส่วนแขนตัวละคร (ไหล่ = จุดกำเนิด)
+      const g = u.clone().multiplyScalar(CH_UPPER).addScaledVector(f, CH_FORE);
+      if (this.calibMode === 'neutral') this.guardSamples[side].push(g.z);
+      const gf = this.calib.guardForward?.[side];
+      if (gf !== undefined && gf !== null) {
+        const z2 = remapForward(g.z, gf, this.charGuardForward, CH_UPPER + CH_FORE);
+        if (Math.abs(z2 - g.z) > 1e-3) {
+          g.z = z2;
+          // แก้ IK แขนใหม่ให้นวมไปถึงตำแหน่งที่ปรับแล้ว โดยคงทิศพับศอกเดิมของผู้เล่น
+          solveArmIK(new Vector3(), g, u.clone(), CH_UPPER, CH_FORE, { upper: u, fore: f, bendAxis: new Vector3(), hand: null });
+        }
+      }
       const axis = new Vector3().crossVectors(u, f);
       if (axis.length() > 0.12) {
         arm.bendAxis.copy(axis.normalize());
@@ -256,6 +292,7 @@ export class BodySolver {
   // ---------- คาลิเบรต ----------
   beginCalibration(mode: 'neutral' | 'limbs') {
     this.calibMode = mode;
+    this.guardSamples = { L: [], R: [] };
     this.calibSamples = { head: [], sw: [], wsw: [], wrists: [], limbs: { L: [], R: [] } };
   }
 
@@ -309,6 +346,10 @@ export class BodySolver {
       this.calib.neutralShoulderW = median(s.sw);
       this.calib.worldShoulderW = median(s.wsw);
       this.calib.hasNeutral = true;
+      const med = (a: number[]) => (a.length ? median(a) : null);
+      const gl = med(this.guardSamples.L);
+      const gr = med(this.guardSamples.R);
+      if (gl !== null && gr !== null) this.calib.guardForward = { L: gl, R: gr };
       // jitter = RMS ของระยะห่างจากค่าเฉลี่ย
       let acc = 0;
       let n = 0;
@@ -404,6 +445,21 @@ export function solveRayDepth(
 }
 
 /** ถ้ากำปั้น (ไหล่+u+f) อยู่หลังแนวไหล่ ให้สะท้อนแกนลึกของปลายแขน/ต้นแขนกลับมาด้านหน้า */
+/** สัดส่วนแขนของตัวละคร (ไหล่->ศอก, ศอก->นวม) */
+const CH_UPPER = 0.29;
+const CH_FORE = 0.32;
+
+/**
+ * แปลงระยะไปข้างหน้าของนวม: การ์ดของผู้เล่น (gPlayer) -> การ์ดตัวละคร (gChar), แขนเหยียดสุด (reach) -> reach
+ * ช่วงหลังการ์ด (ดึงมือเข้าตัว) สเกลตามสัดส่วน
+ */
+export function remapForward(z: number, gPlayer: number, gChar: number, reach: number) {
+  // จำกัดการขยาย (ไม่เกิน ~2 เท่า) เพื่อไม่ขยายสัญญาณสั่นจนเกิดหมัดผี
+  const gp = clamp(gPlayer, 0.02, reach - 0.22);
+  if (z >= gp) return gChar + ((z - gp) * (reach - gChar)) / (reach - gp);
+  return z <= 0 ? z : (z * gChar) / gp;
+}
+
 export function enforceFistInFront(u: Vector3, f: Vector3) {
   if (u.z + f.z >= -0.04) return;
   if (f.z < 0) f.z = -f.z;

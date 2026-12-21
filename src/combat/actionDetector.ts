@@ -35,9 +35,9 @@ export interface DetectorConfig {
 }
 
 export const DEFAULT_DETECTOR: DetectorConfig = {
-  startSpeed: 1.4,
+  startSpeed: 1.9,
   endSpeed: 0.7,
-  minTravel: 0.14,
+  minTravel: 0.22,
   slipThreshold: 0.33,
   duckThreshold: 0.33,
 };
@@ -50,6 +50,7 @@ export class ActionDetector {
   private prevLocal: Record<Side, Vector3 | null> = { L: null, R: null };
   private def = { guard: false, slipL: false, slipR: false, duck: false };
   private guardSince = 0;
+  private lastStrokeT = -1e9;
   /** ค่าสถานะต่อเนื่อง (ใช้ในระบบต่อสู้/การลุกจาก knockdown) */
   state = { guard: false, guardHeldMs: 0, slip: 0, duck: 0 };
   private inv = new Matrix4();
@@ -117,10 +118,13 @@ export class ActionDetector {
         events.push({ type, t: tMs, startT: tMs, speed: 0, reach: 0 });
       } else if (this.def[key] && off) this.def[key] = false;
     };
-    const th = this.cfg.slipThreshold;
+    // ระหว่างออกหมัด ศีรษะขยับตามการบิดตัว -> ไม่นับเป็น slip/duck
+    if (this.strokes.L || this.strokes.R) this.lastStrokeT = tMs;
+    const punching = tMs - this.lastStrokeT < 300;
+    const th = punching ? Infinity : this.cfg.slipThreshold;
     edge('slipL', slip > th, slip < th * 0.6, 'slipL');
     edge('slipR', slip < -th, slip > -th * 0.6, 'slipR');
-    edge('duck', duck > this.cfg.duckThreshold, duck < this.cfg.duckThreshold * 0.6, 'duck');
+    edge('duck', !punching && duck > this.cfg.duckThreshold, duck < this.cfg.duckThreshold * 0.6, 'duck');
     // การ์ดต้องค้างไว้อย่างน้อย 250ms ถึงนับเป็นท่า (กันนับตอนหมัดผ่านหน้า)
     edge('guard', guard && this.state.guardHeldMs > 250, !guard, 'guard');
     return events;
